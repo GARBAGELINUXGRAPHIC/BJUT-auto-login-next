@@ -21,6 +21,12 @@ export interface Settings {
 export interface Traffic { usedTraffic: string; totalTraffic: string; balance: string }
 export interface Snapshot { checkedAt: number; connectivity: { ipv4: boolean | null; ipv6: boolean }; traffic: Traffic | null }
 interface Entry { id: number; at: number; level: Level; message: string }
+function isLoggedError(value: unknown): value is Entry {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Partial<Entry>
+  return entry.level === 'error' && typeof entry.id === 'number' &&
+    typeof entry.at === 'number' && typeof entry.message === 'string'
+}
 interface Release { version: string; releaseNotes: string }
 interface Credentials { username: string; password: string }
 interface View { settings: Settings; snapshot: Snapshot | null; logs: Entry[]; transport: string; release: Release | null }
@@ -34,12 +40,13 @@ export function useClient() {
   const logs = ref<Entry[]>([])
   const transport = ref('')
   const release = ref<Release | null>(null)
-  const error = ref('')
+  const initializing = ref(true)
   const credentials = ref<Credentials>({ username: '', password: '' })
   const credentialsReady = ref(false)
   const unlisten: UnlistenFn[] = []
   let disposed = false
   let cleared = 0
+  let localId = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let credentialQueue = Promise.resolve()
   let settingsQueue = Promise.resolve()
@@ -47,7 +54,20 @@ export function useClient() {
   function mergeLogs(entries: Entry[]) {
     const merged = new Map(logs.value.map(entry => [entry.id, entry]))
     for (const entry of entries) if (entry.id > cleared) merged.set(entry.id, entry)
-    logs.value = [...merged.values()].sort((a, b) => a.id - b.id).slice(-200)
+    logs.value = [...merged.values()].sort((a, b) => a.at - b.at || a.id - b.id).slice(-200)
+  }
+  async function reportError(reason: unknown, context?: string) {
+    if (isLoggedError(reason)) {
+      mergeLogs([reason])
+      return
+    }
+    const message = context ? `${context}：${String(reason)}` : String(reason)
+    try {
+      mergeLogs([await invoke<Entry>('record_error', { message })])
+    } catch {
+      // The log must stay readable even when the desktop bridge is unavailable.
+      logs.value = [...logs.value, { id: --localId, at: Date.now(), level: 'error' as const, message }].slice(-200)
+    }
   }
   function accept(value: Snapshot | null) {
     if (value && (!snapshot.value || snapshot.value.checkedAt <= value.checkedAt)) snapshot.value = value
@@ -73,8 +93,10 @@ export function useClient() {
       if (!sawTransport) transport.value = initial.transport
       if (!sawRelease) release.value = initial.release
       try { credentials.value = await invoke<Credentials>('get_credentials') }
+      catch (e) { await reportError(e, '读取凭证失败') }
       finally { credentialsReady.value = true }
-    } catch (e) { error.value = String(e) }
+    } catch (e) { await reportError(e, '初始化失败') }
+    finally { initializing.value = false }
   })
   function saveCredentials() {
     if (timer) clearTimeout(timer)
@@ -83,7 +105,7 @@ export function useClient() {
     const value = { ...credentials.value }
     credentialQueue = credentialQueue.then(async () => {
       try { await invoke('set_credentials', { value }) }
-      catch (e) { error.value = String(e) }
+      catch (e) { await reportError(e, '保存凭证失败') }
     })
   }
   function editCredential(key: keyof Credentials, value: string | number) {
@@ -98,16 +120,18 @@ export function useClient() {
       const changed = typeof patch === 'function' ? patch(settings.value) : patch
       const value = { ...settings.value, ...changed }
       try { settings.value = await invoke<Settings>('save_settings', { value }); return true }
-      catch (e) { error.value = String(e); return false }
+      catch (e) { await reportError(e, '保存设置失败'); return false }
     })
     settingsQueue = job.then(() => {})
     return job
   }
   async function clear() {
+    const localCutoff = localId
     try {
-      cleared = await invoke<number>('clear_logs')
-      logs.value = logs.value.filter(e => e.id > cleared)
-    } catch (e) { error.value = String(e) }
+      const cutoff = await invoke<number>('clear_logs')
+      cleared = Math.max(cleared, cutoff)
+      logs.value = logs.value.filter(e => e.id > cleared || e.id < localCutoff)
+    } catch (e) { await reportError(e, '清空日志失败') }
   }
-  return { settings, snapshot, logs, transport, release, credentials, credentialsReady, error, save, clear, editCredential, saveCredentials, accept }
+  return { settings, snapshot, logs, transport, release, credentials, credentialsReady, initializing, reportError, save, clear, editCredential, saveCredentials, accept }
 }

@@ -9,7 +9,7 @@ mod updates;
 mod vault;
 
 use network::{Credentials, Network, Route};
-use runtime::{Runtime, Snapshot, log};
+use runtime::{CheckError, Log, Runtime, Snapshot, log, log_error};
 use serde::Serialize;
 use settings::{Level, Settings};
 use tauri::{AppHandle, Manager, State};
@@ -74,32 +74,82 @@ fn save_settings(
     if let Some(net) = network {
         config.net = net;
     }
-    config.settings = value.clone();
+    let previous = std::mem::replace(&mut config.settings, value.clone());
     if changed {
         state.restart();
     }
     if update {
         state.update_wake.send_replace(value.auto_update);
     }
+    drop(config);
+    for (label, old, new) in [
+        (
+            "自动认证",
+            previous.auto_auth_enabled,
+            value.auto_auth_enabled,
+        ),
+        ("自动更新", previous.auto_update, value.auto_update),
+        ("开机自启", previous.start_on_login, value.start_on_login),
+    ] {
+        if old != new {
+            let status = if new { "启用" } else { "禁用" };
+            log(&app, Level::Info, format!("{label}已{status}"));
+        }
+    }
+    if previous.log_level != value.log_level {
+        log(
+            &app,
+            Level::Info,
+            format!("日志等级已改为 {:?}", value.log_level),
+        );
+    }
+    if previous.theme != value.theme {
+        log(&app, Level::Info, format!("主题已改为 {}", value.theme));
+    }
+    if previous.auth_mode != value.auth_mode {
+        log(
+            &app,
+            Level::Info,
+            format!("认证模式已改为 {:?}", value.auth_mode),
+        );
+    }
+    if previous.address_groups != value.address_groups {
+        log(&app, Level::Debug, "认证地址群组已更新");
+    }
     Ok(value)
 }
 #[tauri::command]
-async fn get_credentials(state: State<'_, Runtime>) -> Result<Credentials, String> {
-    state.credentials().await
+async fn get_credentials(app: AppHandle, state: State<'_, Runtime>) -> Result<Credentials, Log> {
+    log(&app, Level::Debug, "正在读取已保存的凭证…");
+    let credentials = state
+        .credentials()
+        .await
+        .map_err(|e| log_error(&app, format!("读取凭证失败：{e}")))?;
+    let message = if credentials.complete() {
+        "已加载保存的凭证"
+    } else {
+        "未找到完整的已保存凭证"
+    };
+    log(&app, Level::Debug, message);
+    Ok(credentials)
 }
 #[tauri::command]
 async fn set_credentials(
     app: AppHandle,
     state: State<'_, Runtime>,
     value: Credentials,
-) -> Result<(), String> {
-    if state.save_credentials(value).await? {
+) -> Result<(), Log> {
+    let fallback = state
+        .save_credentials(value)
+        .await
+        .map_err(|e| log_error(&app, format!("保存凭证失败：{e}")))?;
+    if fallback {
         log(&app, Level::Warn, "系统凭证库不可用，已用本机密钥加密保存");
     }
     Ok(())
 }
 #[tauri::command]
-async fn refresh(app: AppHandle) -> Result<Snapshot, String> {
+async fn refresh(app: AppHandle) -> Result<Snapshot, CheckError> {
     let snapshot = runtime::check(&app, false, None).await?;
     let state = app.state::<Runtime>();
     if !snapshot.connectivity.online()
@@ -110,20 +160,44 @@ async fn refresh(app: AppHandle) -> Result<Snapshot, String> {
     Ok(snapshot)
 }
 #[tauri::command]
-async fn login(app: AppHandle, route: Route, credentials: Credentials) -> Result<Snapshot, String> {
+async fn login(
+    app: AppHandle,
+    route: Route,
+    credentials: Credentials,
+) -> Result<Snapshot, CheckError> {
     if !credentials.complete() {
-        return Err("请输入学号和密码".into());
+        return Err(CheckError::Message("请输入学号和密码"));
     }
     runtime::check(&app, false, Some((route, credentials))).await
 }
 #[tauri::command]
-async fn test_endpoint(state: State<'_, Runtime>, url: String) -> Result<bool, String> {
-    settings::test_url(&url)?;
-    Ok(state
+async fn test_endpoint(
+    app: AppHandle,
+    state: State<'_, Runtime>,
+    url: String,
+) -> Result<bool, String> {
+    let target = settings::test_url(&url)
+        .inspect_err(|e| log(&app, Level::Error, format!("测试地址无效：{e}")))?;
+    let reachable = state
         .current()
         .1
         .reachable(&url, std::time::Duration::from_secs(3))
-        .await)
+        .await;
+    let (level, result) = if reachable {
+        (Level::Info, "可访问")
+    } else {
+        (Level::Warn, "不可访问")
+    };
+    log(
+        &app,
+        level,
+        format!("测试地址{result}：{}", &target[..url::Position::AfterPath]),
+    );
+    Ok(reachable)
+}
+#[tauri::command]
+fn record_error(app: AppHandle, message: String) -> Log {
+    log_error(&app, message)
 }
 #[tauri::command]
 fn clear_logs(state: State<'_, Runtime>) -> u64 {
@@ -132,7 +206,7 @@ fn clear_logs(state: State<'_, Runtime>) -> u64 {
     logs.0
 }
 #[tauri::command]
-async fn check_updates(app: AppHandle) -> Result<Option<updates::Release>, String> {
+async fn check_updates(app: AppHandle) -> Result<Option<updates::Release>, Log> {
     updates::check(&app).await
 }
 #[tauri::command]
@@ -161,6 +235,7 @@ fn main() {
             refresh,
             login,
             test_endpoint,
+            record_error,
             clear_logs,
             check_updates,
             dismiss_release,
@@ -171,8 +246,10 @@ fn main() {
             let (s, migrated) =
                 settings::load(&dir.join("settings.json"), &app.path().config_dir()?)?;
             let auto = s.start_on_login;
+            let level = s.log_level;
             app.manage(Runtime::new(dir, s)?);
             let handle = app.handle();
+            log(handle, Level::Info, format!("当前日志等级：{level:?}"));
             desktop::tray(handle)?;
             if let Err(e) = autostart(handle, auto) {
                 log(handle, Level::Warn, format!("无法同步开机自启：{e}"));

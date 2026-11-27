@@ -1,4 +1,4 @@
-use crate::settings::{AuthMode, Settings, bare_ip, test_url};
+use crate::settings::{AuthMode, Level, Settings, bare_ip, test_url};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reqwest::{
     Client, Method, RequestBuilder, Response,
@@ -51,6 +51,7 @@ pub struct Network {
 // A route probe and every login step in the same attempt share their winners.
 pub struct LoginAttempt<'a> {
     net: &'a Network,
+    log: &'a (dyn Fn(Level, String) + Sync),
     winners: HashMap<&'static str, &'a Target>,
 }
 #[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
@@ -233,9 +234,13 @@ impl Network {
         })
     }
 
-    pub fn login_attempt(&self) -> LoginAttempt<'_> {
+    pub fn login_attempt<'a>(
+        &'a self,
+        log: &'a (dyn Fn(Level, String) + Sync),
+    ) -> LoginAttempt<'a> {
         LoginAttempt {
             net: self,
+            log,
             winners: HashMap::new(),
         }
     }
@@ -309,11 +314,18 @@ impl Network {
 
 impl<'a> LoginAttempt<'a> {
     async fn target(&mut self, portal: &'static str) -> Result<&'a Target, String> {
-        if let Some(&target) = self.winners.get(portal) {
-            return Ok(target);
-        }
-        let (target, _) = self.net.probe(portal, TIMEOUT).await?;
-        self.winners.insert(portal, target);
+        let target = if let Some(&target) = self.winners.get(portal) {
+            target
+        } else {
+            let (target, _) = self.net.probe(portal, TIMEOUT).await?;
+            self.winners.insert(portal, target);
+            target
+        };
+        let member = match &target.base {
+            Some(base) => base.origin().ascii_serialization(),
+            None => target.address.as_deref().unwrap_or(portal).to_owned(),
+        };
+        (self.log)(Level::Debug, format!("认证入口 {portal} 选中地址 {member}"));
         Ok(target)
     }
 
@@ -338,6 +350,16 @@ impl<'a> LoginAttempt<'a> {
             self.net.probe(LGN, TIMEOUT),
             self.net.probe(LGN6, TIMEOUT)
         );
+        (self.log)(
+            Level::Debug,
+            format!(
+                "入口可达性：sushe = {}，wlgn = {}，lgn = {}，lgn6 = {}",
+                sushe.is_ok(),
+                wlgn.is_ok(),
+                lgn.is_ok(),
+                lgn6.is_ok()
+            ),
+        );
         let routes = select_routes(
             connectivity,
             sushe.is_ok(),
@@ -351,6 +373,29 @@ impl<'a> LoginAttempt<'a> {
             }
         }
         Ok(routes)
+    }
+    async fn login_response(
+        &self,
+        request: RequestBuilder,
+        stage: &str,
+        c: &Credentials,
+    ) -> Result<String, String> {
+        let response = request.send().await.map_err(http_error)?;
+        let status = response.status();
+        let result = response
+            .error_for_status_ref()
+            .map(|_| ())
+            .map_err(http_error);
+        let body = response.text().await.map_err(http_error)?;
+        (self.log)(
+            Level::Debug,
+            format!(
+                "{stage}返回信息（HTTP {status}）：{}",
+                redact_credentials(&body, c)
+            ),
+        );
+        result?;
+        Ok(body)
     }
     pub async fn authenticate(&mut self, route: Route, c: &Credentials) -> Result<(), String> {
         let form = |dual| {
@@ -424,12 +469,13 @@ impl<'a> LoginAttempt<'a> {
                     .await?
                     .request(Method::POST, &format!("{LGN6}V6?{lgn}"), false)?
                     .form(&form(true));
-                let html = Network::send(first)
-                    .await?
-                    .text()
-                    .await
-                    .map_err(http_error)?;
+                let html = self
+                    .login_response(first, "lgn 双栈登录第一步（lgn6）", c)
+                    .await?;
                 let v6ip = portal_v6ip(&html);
+                if v6ip.is_empty() {
+                    (self.log)(Level::Warn, "无法获得 IPv6 地址，IPv6 可能不可用".into());
+                }
                 target.request(Method::POST, LGN, false)?.form(&[
                     ("DDDDD", &*c.username),
                     ("upass", &*c.password),
@@ -439,11 +485,7 @@ impl<'a> LoginAttempt<'a> {
             }
             Route::Auto => return Err("尚未选择认证入口".into()),
         };
-        Network::send(request)
-            .await?
-            .bytes()
-            .await
-            .map_err(http_error)?;
+        self.login_response(request, route.label(), c).await?;
         Ok(())
     }
 }
@@ -471,6 +513,35 @@ impl Network {
         parse_traffic(&text)
     }
 }
+// Portals sometimes echo form values or the GET query in a diagnostic response.
+fn redact_credentials(body: &str, c: &Credentials) -> String {
+    let mut patterns = Vec::new();
+    for value in [&c.username, &c.password] {
+        if value.is_empty() {
+            continue;
+        }
+        patterns.push(value.to_string());
+        let encoded: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        patterns.push(encoded.replace('+', "%20"));
+        patterns.push(encoded);
+        let json = serde_json::Value::String(value.to_string()).to_string();
+        patterns.push(json[1..json.len() - 1].to_owned());
+        patterns.push(
+            value
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+                .replace('\'', "&#39;"),
+        );
+    }
+    patterns.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    patterns.dedup();
+    patterns
+        .iter()
+        .fold(body.to_owned(), |s, pattern| s.replace(pattern, "***"))
+}
+
 fn select_routes(
     c: Connectivity,
     sushe: bool,
@@ -746,7 +817,7 @@ mod tests {
         let probe = ("GET /Check HTTP/1.1", "", "");
         let c = Credentials {
             username: "fixture".into(),
-            password: "fixture".into(),
+            password: "test pass&word".into(),
         };
         let mut s = Settings::default();
         let (sushe, a) = server(&[
@@ -754,7 +825,7 @@ mod tests {
             (
                 "GET /eportal/portal/login?",
                 "user_account=fixture%40campus",
-                "",
+                "已登录 fixture user_password=test+pass%26word",
             ),
         ])
         .await;
@@ -776,6 +847,8 @@ mod tests {
         s.address_groups.lgn = vec![lgn];
         s.address_groups.lgn6 = vec![lgn6];
         let net = Network::new(&s).unwrap();
+        let messages = std::sync::Mutex::new(Vec::new());
+        let report = |level, text| messages.lock().unwrap().push((level, text));
         for route in [
             Route::Sushe,
             Route::Wlgn,
@@ -783,11 +856,59 @@ mod tests {
             Route::Lgn6Dual,
             Route::LgnDual,
         ] {
-            net.login_attempt().authenticate(route, &c).await.unwrap();
+            net.login_attempt(&report)
+                .authenticate(route, &c)
+                .await
+                .unwrap();
         }
+        let messages = messages.into_inner().unwrap();
+        let replies: Vec<_> = messages
+            .iter()
+            .filter(|(level, message)| *level == Level::Debug && message.contains("HTTP 200"))
+            .map(|(_, message)| message.as_str())
+            .collect();
+        assert_eq!(replies.len(), 6);
+        assert!(replies[0].contains("已登录 *** user_password=***"));
+        assert!(replies[4].contains("lgn 双栈登录第一步（lgn6）"));
+        assert!(replies[4].contains("name=v6ip"));
+        assert!(replies[5].starts_with("lgn 双栈登录返回信息"));
+        assert!(
+            messages
+                .iter()
+                .any(|(_, message)| message.contains("选中地址 http://127.0.0.1:"))
+        );
         for task in [a, b, c_server, d] {
             task.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn unreachable_groups_still_report_the_route_check() {
+        let mut s = Settings::default();
+        let g = &mut s.address_groups;
+        for group in [&mut g.sushe, &mut g.wlgn, &mut g.lgn, &mut g.lgn6] {
+            group.clear();
+        }
+        let net = Network::new(&s).unwrap();
+        let messages = std::sync::Mutex::new(Vec::new());
+        let report = |level, message| messages.lock().unwrap().push((level, message));
+        let offline = Connectivity {
+            ipv4: Some(false),
+            ipv6: false,
+        };
+        assert!(
+            net.login_attempt(&report)
+                .routes(Route::Auto, s.auth_mode, offline)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            messages.into_inner().unwrap(),
+            [(
+                Level::Debug,
+                "入口可达性：sushe = false，wlgn = false，lgn = false，lgn6 = false".into()
+            )]
+        );
     }
 
     #[tokio::test]
@@ -830,14 +951,14 @@ mod tests {
             ipv6: true,
         };
         assert_eq!(
-            net.login_attempt()
+            net.login_attempt(&|_, _| {})
                 .routes(Route::Sushe, s.auth_mode, online)
                 .await
                 .unwrap(),
             vec![Route::Lgn6]
         );
         assert!(
-            net.login_attempt()
+            net.login_attempt(&|_, _| {})
                 .routes(Route::Auto, s.auth_mode, online)
                 .await
                 .unwrap()

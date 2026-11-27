@@ -1,7 +1,7 @@
 use crate::{
     desktop, keepalive,
     network::{Connectivity, Credentials, Network, Route, Traffic},
-    settings::{Level, MonitorMode, Settings},
+    settings::{AuthMode, Level, MonitorMode, Settings},
     updates::Updates,
     vault,
 };
@@ -107,22 +107,29 @@ impl Runtime {
 }
 pub fn log(app: &AppHandle, level: Level, message: impl Into<String>) {
     let state = app.state::<Runtime>();
-    if level > state.config.lock().unwrap().settings.log_level {
-        return;
+    if level <= state.config.lock().unwrap().settings.log_level {
+        append_log(app, level, message.into());
     }
+}
+pub fn log_error(app: &AppHandle, message: impl Into<String>) -> Log {
+    append_log(app, Level::Error, message.into())
+}
+fn append_log(app: &AppHandle, level: Level, message: String) -> Log {
+    let state = app.state::<Runtime>();
     let mut logs = state.logs.lock().unwrap();
     logs.0 += 1;
     let entry = Log {
         id: logs.0,
         at: now(),
         level,
-        message: message.into(),
+        message,
     };
     if logs.1.len() >= 200 {
         logs.1.pop_front();
     }
     logs.1.push_back(entry.clone());
-    let _ = app.emit_to("main", "log-entry", entry);
+    let _ = app.emit_to("main", "log-entry", &entry);
+    entry
 }
 fn transport(app: &AppHandle, label: &str) {
     let state = app.state::<Runtime>();
@@ -132,6 +139,25 @@ fn transport(app: &AppHandle, label: &str) {
         let _ = app.emit_to("main", "transport", label);
     }
 }
+async fn check_connectivity(app: &AppHandle, net: &Network, s: &Settings) -> Connectivity {
+    let families = if s.auth_mode == AuthMode::Lgn6Only {
+        "IPv6"
+    } else {
+        "IPv4 + IPv6"
+    };
+    log(app, Level::Debug, format!("检测 {families} 网络连通性…"));
+    let status = net.connectivity(s).await;
+    let v4 = status
+        .ipv4
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "未检测".into());
+    log(
+        app,
+        Level::Debug,
+        format!("检查结果：IPv4 = {v4}，IPv6 = {}", status.ipv6),
+    );
+    status
+}
 async fn sign_in(
     app: &AppHandle,
     net: &Network,
@@ -140,13 +166,15 @@ async fn sign_in(
     route: Route,
     credentials: &Credentials,
     generation: u64,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !credentials.complete() {
         return Err("请输入学号和密码".into());
     }
-    let mut attempt = net.login_attempt();
+    let report = |level, message| log(app, level, message);
+    let mut attempt = net.login_attempt(&report);
     let routes = attempt.routes(route, s.auth_mode, status).await?;
-    if routes.is_empty() {
+    let attempted = !routes.is_empty();
+    if !attempted {
         log(app, Level::Info, "网络已连通，无需认证");
     }
     for entry in routes {
@@ -156,18 +184,30 @@ async fn sign_in(
         log(app, Level::Info, entry.label());
         attempt.authenticate(entry, credentials).await?;
     }
-    Ok(())
+    Ok(attempted)
 }
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum CheckError {
+    Logged(Log),
+    Message(&'static str),
+}
+
 /// Manual and background work use the same gate, including post-login verification.
 pub async fn check(
     app: &AppHandle,
     auto: bool,
     manual: Option<(Route, Credentials)>,
-) -> Result<Snapshot, String> {
+) -> Result<Snapshot, CheckError> {
     let state = app.state::<Runtime>();
     let _guard = state.flow.lock().await;
     let generation = *state.wake.borrow();
     let (s, net) = state.current();
+    if let Some((route, _)) = &manual {
+        log(app, Level::Info, format!("手动认证：{}", route.label()));
+    } else if !auto {
+        log(app, Level::Debug, "刷新网络状态");
+    }
     let forced = manual.as_ref().is_some_and(|(r, _)| *r != Route::Auto);
     let mut status = if forced {
         Connectivity {
@@ -175,33 +215,59 @@ pub async fn check(
             ipv6: false,
         }
     } else {
-        net.connectivity(&s).await
+        check_connectivity(app, &net, &s).await
     };
     let mut manual_error = None;
     let mut login = manual;
     let is_manual = login.is_some();
     if login.is_none() && auto && s.auto_auth_enabled && !status.online() {
         match state.credentials().await {
-            Ok(c) if c.complete() => login = Some((Route::Auto, c)),
+            Ok(c) if c.complete() => {
+                log(app, Level::Info, "无网络，尝试自动登录…");
+                login = Some((Route::Auto, c));
+            }
             Ok(_) => log(app, Level::Warn, "已启用自动认证，请先填写学号和密码"),
             Err(e) => log(app, Level::Error, format!("读取凭证失败：{e}")),
         }
     }
     if let Some((route, c)) = login {
-        match sign_in(app, &net, &s, status, route, &c, generation).await {
-            Ok(()) => sleep(Duration::from_secs(5)).await,
-            Err(e) => {
-                log(app, Level::Error, format!("认证失败：{e}"));
-                if is_manual {
-                    manual_error = Some(e);
+        let attempted = match sign_in(app, &net, &s, status, route, &c, generation).await {
+            Ok(attempted) => {
+                if attempted {
+                    log(app, Level::Debug, "认证请求已完成，5 秒后复查网络连通性");
                 }
+                sleep(Duration::from_secs(5)).await;
+                attempted
             }
+            Err(e) => {
+                let entry = log_error(app, format!("认证失败：{e}"));
+                if is_manual {
+                    manual_error = Some(entry);
+                }
+                false
+            }
+        };
+        status = check_connectivity(app, &net, &s).await;
+        if attempted && status.online() {
+            log(app, Level::Info, "认证成功");
+        } else if attempted && !is_manual {
+            log(app, Level::Warn, "自动认证后网络仍未连通");
         }
-        status = net.connectivity(&s).await;
     }
     let traffic = if status.online() {
+        log(app, Level::Debug, "获取流量信息…");
         match net.traffic(s.auth_mode).await {
-            Ok(info) => Some(info),
+            Ok(info) => {
+                log(
+                    app,
+                    Level::Debug,
+                    format!(
+                        "已用流量 {}，套餐 {}，余额 {}",
+                        info.used_traffic, info.total_traffic, info.balance
+                    ),
+                );
+                Some(info)
+            }
             Err(e) => {
                 log(app, Level::Warn, format!("获取流量信息失败：{e}"));
                 None
@@ -211,7 +277,7 @@ pub async fn check(
         None
     };
     if generation != *state.wake.borrow() {
-        return Err("网络设置已更新".into());
+        return Err(CheckError::Message("网络设置已更新"));
     }
     let snapshot = Snapshot {
         checked_at: now(),
@@ -221,24 +287,11 @@ pub async fn check(
     *state.snapshot.lock().unwrap() = Some(snapshot.clone());
     desktop::tray_status(app, status.online());
     let _ = app.emit_to("main", "network-status", &snapshot);
-    log(
-        app,
-        Level::Debug,
-        format!(
-            "IPv4 {}，IPv6 {}",
-            status
-                .ipv4
-                .map(|v| if v { "在线" } else { "离线" })
-                .unwrap_or("未检测"),
-            if status.ipv6 { "在线" } else { "离线" }
-        ),
-    );
-    if let Some(e) = manual_error {
-        return Err(e);
+    if let Some(entry) = manual_error {
+        return Err(CheckError::Logged(entry));
     }
     if is_manual && !status.online() {
-        log(app, Level::Warn, "认证后网络仍未连通");
-        return Err("认证后网络仍未连通".into());
+        return Err(CheckError::Logged(log_error(app, "认证后网络仍未连通")));
     }
     Ok(snapshot)
 }
@@ -249,6 +302,12 @@ pub async fn monitor(app: AppHandle) {
         wake.borrow_and_update();
         let (s, net) = state.current();
         let tcp = s.monitor_mode == MonitorMode::TcpKeepAlive;
+        let mode = if tcp { "TCP 保活" } else { "HTTP 轮询" };
+        log(
+            &app,
+            Level::Info,
+            format!("后台检测已启动：{mode}，间隔 {} ms", s.polling_interval),
+        );
         loop {
             transport(
                 &app,

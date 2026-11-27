@@ -1,6 +1,6 @@
 use crate::{
     network::Network,
-    runtime::{Runtime, log},
+    runtime::{Log, Runtime, log, log_error},
     settings::Level,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub struct Release {
     version: String,
     release_notes: String,
 }
-type CheckResult = Result<Option<Release>, String>;
+type CheckResult = Result<Option<Release>, Log>;
 #[derive(Default)]
 pub struct Updates {
     gate: AsyncMutex<()>,
@@ -42,7 +42,9 @@ async fn query(net: &Network, method: &str) -> Result<String, String> {
     }
     reply.data.ok_or_else(|| "更新服务返回了空数据".into())
 }
-async fn fetch(net: &Network, current: &str) -> Result<Option<Release>, String> {
+async fn fetch(app: &AppHandle, net: &Network) -> Result<Option<Release>, String> {
+    let current = &app.package_info().version;
+    log(app, Level::Debug, format!("当前版本：{current}"));
     let (tag, notes) = tokio::try_join!(
         query(net, "getLatestTag"),
         query(net, "getLatestReleaseNotes")
@@ -50,13 +52,17 @@ async fn fetch(net: &Network, current: &str) -> Result<Option<Release>, String> 
     let version = tag.trim().trim_start_matches(['v', 'V']);
     let latest =
         semver::Version::parse(version).map_err(|_| format!("未知的更新版本 {version}"))?;
-    let current = semver::Version::parse(current).map_err(|e| e.to_string())?;
-    Ok((latest > current).then(|| Release {
+    log(
+        app,
+        Level::Debug,
+        format!("更新服务返回版本：{latest}，当前版本：{current}"),
+    );
+    Ok((&latest > current).then(|| Release {
         version: version.into(),
         release_notes: notes,
     }))
 }
-pub async fn check(app: &AppHandle) -> Result<Option<Release>, String> {
+pub async fn check(app: &AppHandle) -> CheckResult {
     let state = app.state::<Runtime>();
     let updates = &state.updates;
     let seen = updates.completed.lock().unwrap().0;
@@ -70,20 +76,19 @@ pub async fn check(app: &AppHandle) -> Result<Option<Release>, String> {
         }
     }
     log(app, Level::Info, "正在检查更新");
-    let result = fetch(&state.current().1, &app.package_info().version.to_string()).await;
-    match &result {
-        Ok(release) => {
-            *updates.succeeded.lock().unwrap() = true;
-            *updates.pending.lock().unwrap() = release.clone();
-            if let Some(info) = release {
-                log(app, Level::Info, format!("发现新版本 {}", info.version));
-                let _ = app.emit_to("main", "release", info);
-                crate::desktop::notify_release(app, &info.version);
-            } else {
-                log(app, Level::Info, "当前已是最新版本");
-            }
+    let result = fetch(app, &state.current().1)
+        .await
+        .map_err(|e| log_error(app, format!("检查更新失败：{e}")));
+    if let Ok(release) = &result {
+        *updates.succeeded.lock().unwrap() = true;
+        *updates.pending.lock().unwrap() = release.clone();
+        if let Some(info) = release {
+            log(app, Level::Info, format!("发现新版本 {}", info.version));
+            let _ = app.emit_to("main", "release", info);
+            crate::desktop::notify_release(app, &info.version);
+        } else {
+            log(app, Level::Info, "当前已是最新版本");
         }
-        Err(e) => log(app, Level::Error, format!("检查更新失败：{e}")),
     }
     *updates.completed.lock().unwrap() = (seen + 1, Some(result.clone()));
     result
@@ -91,6 +96,9 @@ pub async fn check(app: &AppHandle) -> Result<Option<Release>, String> {
 pub async fn automatic(app: AppHandle) {
     let state = app.state::<Runtime>();
     let mut enabled = state.update_wake.subscribe();
+    if !*enabled.borrow() {
+        log(&app, Level::Info, "启动时自动检查更新已禁用");
+    }
     loop {
         let on = *enabled.borrow_and_update();
         if *state.updates.succeeded.lock().unwrap() {

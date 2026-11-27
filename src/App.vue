@@ -7,7 +7,7 @@ import AdvancedSettings from './AdvancedSettings.vue'
 import TrafficCard from './TrafficCard.vue'
 import logo from './assets/app-icon.png'
 
-const { settings, snapshot, logs, release, credentials, credentialsReady, error,
+const { settings, snapshot, logs, release, credentials, credentialsReady, initializing, reportError,
   save, editCredential, saveCredentials, accept, clear } = useClient()
 const advanced = ref(false), help = ref(false)
 const logBox = ref<HTMLElement>()
@@ -43,20 +43,23 @@ watch(() => logs.value.at(-1)?.id, async () => {
   const el = logBox.value?.querySelector('textarea')
   if (el) el.scrollTop = el.scrollHeight
 })
-async function action(key: string, task: () => Promise<boolean>) {
+async function action(key: string, errorContext: string, task: () => Promise<boolean>) {
   if (busy.value[key]) return
   busy.value[key] = true
   feedback.value[key] = ''
   try { feedback.value[key] = (await task()) ? '✓' : '×' }
-  catch (e) { error.value = String(e); feedback.value[key] = '×' }
+  catch (e) { feedback.value[key] = '×'; await reportError(e, errorContext) }
   finally { busy.value[key] = false; setTimeout(() => { feedback.value[key] = '' }, 1500) }
 }
 async function authenticate(route: Route) {
   if (loginBusy.value) return
-  if (!credentials.value.username.trim() || !credentials.value.password) { error.value = '请输入学号和密码'; return }
+  if (!credentials.value.username.trim() || !credentials.value.password) {
+    await reportError('请输入学号和密码')
+    return
+  }
   loginBusy.value = true
   try {
-    await action(route,async () => {
+    await action(route, '认证失败', async () => {
       saveCredentials()
       const value = await invoke<Snapshot>('login', { route, credentials: { ...credentials.value, username:credentials.value.username.trim() } })
       accept(value)
@@ -64,21 +67,21 @@ async function authenticate(route: Route) {
     })
   } finally { loginBusy.value = false }
 }
-const refresh = () => action('refresh', async () => {
+const refresh = () => action('refresh', '刷新网络状态失败', async () => {
   const value = await invoke<Snapshot>('refresh')
   accept(value)
   return value.connectivity.ipv4 !== false && value.connectivity.ipv6
 })
 async function checkUpdates() {
   checkingUpdate.value = true
-  try { await action('update',async () => { await invoke('check_updates'); return true }) }
+  try { await action('update', '检查更新失败', async () => { await invoke('check_updates'); return true }) }
   finally { checkingUpdate.value = false }
 }
 async function dismiss() {
-  try { await invoke('dismiss_release'); release.value = null } catch (e) { error.value = String(e) }
+  try { await invoke('dismiss_release'); release.value = null } catch (e) { await reportError(e, '关闭更新提示失败') }
 }
 async function download() {
-  try { await invoke('open_download'); await dismiss() } catch (e) { error.value = String(e) }
+  try { await invoke('open_download'); await dismiss() } catch (e) { await reportError(e, '打开下载页失败') }
 }
 </script>
 <template>
@@ -88,11 +91,8 @@ async function download() {
         <div class="logo" aria-hidden="true"><img :src="logo" alt=""></div>
         <h1>BJUT 校园网自动认证</h1>
       </header>
-      <div v-if="error" class="error-bar" role="alert">
-        <span>{{ error }}</span><AppleButton size="small" variant="outline" @click="error = ''">关闭</AppleButton>
-      </div>
-      <div v-if="settings" class="columns">
-        <div class="left">
+      <div class="columns">
+        <div v-if="settings" class="left">
           <AppleCard class="panel auth-card" shadow="static">
             <h2 class="section-title">认证信息（输入学号密码自动保存）</h2>
             <div class="pair credentials">
@@ -157,9 +157,10 @@ async function download() {
             </div>
           </AppleCard>
         </div>
+        <p v-else-if="initializing" role="status">正在读取设置…</p>
 
         <div class="right">
-          <TrafficCard :snapshot="snapshot" />
+          <TrafficCard v-if="settings" :snapshot="snapshot" />
           <AppleCard class="panel log-card" shadow="static">
             <div class="log-header">
               <h2 class="section-title">运行日志</h2>
@@ -170,9 +171,8 @@ async function download() {
             </div>
           </AppleCard>
         </div>
-        <AdvancedSettings v-model="advanced" :settings="settings" :save="save" />
+        <AdvancedSettings v-if="settings" v-model="advanced" :settings="settings" :save="save" />
       </div>
-      <p v-else-if="!error" role="status">正在读取设置…</p>
 
       <AppleDialog v-model="help" class="campus-dialog help-dialog" title="登录按钮说明" :width="500" :show-footer="false">
         <ul class="help-list">

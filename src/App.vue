@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { AppleButton, AppleCard, AppleDialog, AppleInput, AppleProvider, AppleSelect, AppleSwitch, AppleTextarea } from 'apptify'
+import {
+	AppleButton, AppleCard,
+	AppleContainer, AppleDialog, AppleGrid, AppleInput, AppleProvider, AppleSelect, AppleSwitch, AppleTextarea
+} from 'apptify'
 import { clockTime, useClient, type Route, type Settings, type Snapshot } from './client'
 import AdvancedSettings from './AdvancedSettings.vue'
 import TrafficCard from './TrafficCard.vue'
@@ -85,16 +88,11 @@ async function download() {
 }
 </script>
 <template>
-  <AppleProvider :theme="light">
-    <main class="workspace">
-      <header class="masthead">
-        <div class="logo" aria-hidden="true"><img :src="logo" alt=""></div>
-        <h1>BJUT 校园网自动认证</h1>
-      </header>
-      <div class="columns">
+  <AppleProvider>
+	  <AppleContainer>
+    <AppleGrid :min="360" :gap="20" style="padding: 20px 0">
         <div v-if="settings" class="left">
-          <AppleCard class="panel auth-card" shadow="static">
-            <h2 class="section-title">认证信息（输入学号密码自动保存）</h2>
+          <AppleCard class="panel auth-card" shadow="static" title="认证信息" subtitle="输入学号密码自动保存">
             <div class="pair credentials">
               <div class="credential-column">
                 <AppleInput id="username" label="学号" tabindex="1" autocomplete="username" placeholder="请输入学号"
@@ -172,8 +170,8 @@ async function download() {
           </AppleCard>
         </div>
         <AdvancedSettings v-if="settings" v-model="advanced" :settings="settings" :save="save" />
-      </div>
-
+    </AppleGrid>
+	  </AppleContainer>
       <AppleDialog v-model="help" class="campus-dialog help-dialog" title="登录按钮说明" :width="500" :show-footer="false">
         <ul class="help-list">
           <li><b>手动认证一次:</b> 自动检测网络环境并尝试登录，登录后获取ipv4+ipv6。</li>
@@ -187,6 +185,5 @@ async function download() {
         <p class="release-version">发现新版本 V{{ release?.version }}</p>
         <pre class="release-notes">更新日志：{{ '\n' + (release?.releaseNotes || '暂无更新说明') }}</pre>
       </AppleDialog>
-    </main>
   </AppleProvider>
 </template>

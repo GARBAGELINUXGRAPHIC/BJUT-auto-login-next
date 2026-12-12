@@ -18,6 +18,54 @@ struct Envelope {
     ciphertext: String,
 }
 
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accounts {
+    entries: Vec<Credentials>,
+    selected: Option<usize>,
+}
+
+impl Accounts {
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Multiple(Accounts),
+            Single(Credentials),
+        }
+        match serde_json::from_slice(bytes).map_err(|_| "凭证格式无效")? {
+            Saved::Multiple(accounts) => Ok(accounts),
+            Saved::Single(credentials) if credentials.empty() => Ok(Self::default()),
+            Saved::Single(credentials) => Ok(Self {
+                entries: vec![credentials],
+                selected: Some(0),
+            }),
+        }
+    }
+
+    pub fn selected_credentials(&self) -> Option<&Credentials> {
+        self.selected.and_then(|i| self.entries.get(i))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.entries.is_empty() != self.selected.is_none()
+            || self.selected.is_some_and(|i| i >= self.entries.len())
+        {
+            return Err("所选账号无效".into());
+        }
+        let mut usernames = std::collections::HashSet::new();
+        for entry in &self.entries {
+            let trimmed = entry.clone().for_manual_login();
+            if !trimmed.complete() || entry.username != trimmed.username {
+                return Err("请填写每个账号的学号和密码".into());
+            }
+            if !usernames.insert(entry.username.as_str()) {
+                return Err("学号已存在".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 fn machine_key(salt: &str) -> Result<[u8; 32], String> {
     let identity = machine_uid::get().map_err(|_| "无法读取本机标识，凭证未保存")?;
     if identity.trim().is_empty() {
@@ -50,9 +98,9 @@ fn envelope(path: &Path) -> Result<Option<Envelope>, String> {
         Err(e) => Err(e.to_string()),
     }
 }
-pub fn read(path: &Path) -> Result<Credentials, String> {
+pub fn read(path: &Path) -> Result<Accounts, String> {
     let Some(saved) = envelope(path)? else {
-        return Ok(Credentials::default());
+        return Ok(Accounts::default());
     };
     let key = match saved.key {
         KeySource::Keyring => system_key(false)?,
@@ -69,11 +117,11 @@ pub fn read(path: &Path) -> Result<Credentials, String> {
     let bytes = Aes256Gcm::new((&key).into())
         .decrypt(Nonce::from_slice(&nonce), ciphertext.as_slice())
         .map_err(|_| "凭证解密失败")?;
-    serde_json::from_slice(&bytes).map_err(|_| "凭证格式无效".into())
+    Accounts::decode(&bytes)
 }
 /// Returns true when the OS credential store was unavailable and the machine-bound fallback was used.
-pub fn write(path: &Path, credentials: &Credentials) -> Result<bool, String> {
-    if credentials.empty() {
+pub fn write(path: &Path, accounts: &Accounts) -> Result<bool, String> {
+    if accounts.entries.is_empty() {
         return match fs::remove_file(path) {
             Ok(()) => Ok(false),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
@@ -93,7 +141,7 @@ pub fn write(path: &Path, credentials: &Credentials) -> Result<bool, String> {
     };
     let fallback = matches!(source, KeySource::Machine { .. });
     let nonce: [u8; 12] = rand::random();
-    let bytes = serde_json::to_vec(credentials).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(accounts).map_err(|e| e.to_string())?;
     let ciphertext = Aes256Gcm::new((&key).into())
         .encrypt(Nonce::from_slice(&nonce), bytes.as_slice())
         .map_err(|_| "凭证加密失败")?;
@@ -107,4 +155,39 @@ pub fn write(path: &Path, credentials: &Credentials) -> Result<bool, String> {
     )
     .map_err(|e| e.to_string())?;
     Ok(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_credentials_as_the_selected_account() {
+        let accounts = Accounts::decode(br#"{"username":"1001","password":"fixture"}"#).unwrap();
+        assert_eq!(accounts.entries.len(), 1);
+        assert_eq!(accounts.selected_credentials().unwrap().username, "1001");
+        assert_eq!(accounts.selected_credentials().unwrap().password, "fixture");
+        assert!(accounts.validate().is_ok());
+        let partial = Accounts::decode(br#"{"username":"1001","password":""}"#).unwrap();
+        assert_eq!(partial.selected_credentials().unwrap().username, "1001");
+        assert!(!partial.selected_credentials().unwrap().complete());
+        let empty = Accounts::decode(br#"{"username":"","password":""}"#).unwrap();
+        assert!(empty.entries.is_empty());
+        assert!(empty.selected_credentials().is_none());
+    }
+
+    #[test]
+    fn persists_selection_and_rejects_duplicate_or_invalid_accounts() {
+        let mut accounts = Accounts::decode(br#"{"entries":[{"username":"1001","password":"a"},{"username":"1002","password":"b"}],"selected":1}"#).unwrap();
+        assert!(accounts.validate().is_ok());
+        let reopened = Accounts::decode(&serde_json::to_vec(&accounts).unwrap()).unwrap();
+        assert_eq!(reopened.selected_credentials().unwrap().username, "1002");
+        assert_eq!(reopened.selected_credentials().unwrap().password, "b");
+
+        accounts.selected = Some(2);
+        assert!(accounts.validate().is_err());
+        accounts.selected = Some(0);
+        accounts.entries[1].username = "1001".into();
+        assert!(accounts.validate().is_err());
+    }
 }

@@ -1,0 +1,713 @@
+# BJUT-auto-login JS 1572fa6 / Next d8d7881
+# 19 paired cases. 90 HTTP/1.1 requests received on loopback.
+# Each hunk compares complete receiver-side HTTP messages in arrival order.
+# Lines beginning with # describe the receiver and fixture response or client outcome.
+# CRLF is displayed as LF. The display newline after the body is not in the payload.
+# Request targets, ephemeral ports, header order/case, random v and payload bytes are retained.
+# Probe arrivals can be concurrent. See login-http-comparison.md for address mapping and interpretation.
+
+# ascii/sushe/present
+--- JS/ascii/sushe/present
++++ Next/ascii/sushe/present
+@@ -1,9 +1,11 @@
+ # 01  sushe  |  HTTP 200  |  response body = OK
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=8357 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
++
++# 02  sushe  |  HTTP 200  |  response body = OK
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=4964 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+ # client = OK
+
+# ascii/wlgn/present
+--- JS/ascii/wlgn/present
++++ Next/ascii/wlgn/present
+@@ -1,9 +1,11 @@
+ # 01  wlgn  |  HTTP 200  |  response body = OK
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=125 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55248
+-Connection: close
++GET /check-wlgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
++
++# 02  wlgn  |  HTTP 200  |  response body = OK
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=946 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
+
+ # client = OK
+
+# ascii/lgn6/present
+--- JS/ascii/lgn6/present
++++ Next/ascii/lgn6/present
+@@ -1,12 +1,14 @@
+ # 01  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 02  lgn6  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 41
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 41
+
+ DDDDD=lab001&upass=Demo123&v46s=2&0MKKey=
+ # client = OK
+
+# ascii/lgn6-dual/present
+--- JS/ascii/lgn6-dual/present
++++ Next/ascii/lgn6-dual/present
+@@ -1,12 +1,14 @@
+ # 01  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 02  lgn6  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 41
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 41
+
+ DDDDD=lab001&upass=Demo123&v46s=0&0MKKey=
+ # client = OK
+
+# ascii/lgn-dual/present
+--- JS/ascii/lgn-dual/present
++++ Next/ascii/lgn-dual/present
+@@ -1,23 +1,27 @@
+-# 01  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="2001:db8::42">
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 41
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
++
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="2001:db8::42">
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 41
+
+ DDDDD=lab001&upass=Demo123&v46s=0&0MKKey=
+-# 02  lgn  |  HTTP 200  |  response body = OK
++# 04  lgn  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 63
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55250
++content-length: 63
+
+ DDDDD=lab001&upass=Demo123&0MKKey=Login&v6ip=2001%3Adb8%3A%3A42
+ # client = OK
+
+# special/sushe/present
+--- JS/special/sushe/present
++++ Next/special/sushe/present
+@@ -1,9 +1,11 @@
+ # 01  sushe  |  HTTP 200  |  response body = OK
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=8700 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
++
++# 02  sushe  |  HTTP 200  |  response body = OK
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=3842 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+ # client = OK
+
+# special/wlgn/present
+--- JS/special/wlgn/present
++++ Next/special/wlgn/present
+@@ -1,9 +1,11 @@
+ # 01  wlgn  |  HTTP 200  |  response body = OK
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=A+b%2Bc%26%3D~*!:$,%E4%B8%AD&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=276 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55248
+-Connection: close
++GET /check-wlgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
++
++# 02  wlgn  |  HTTP 200  |  response body = OK
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=464 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
+
+ # client = OK
+
+# special/lgn6/present
+--- JS/special/lgn6/present
++++ Next/special/lgn6/present
+@@ -1,12 +1,14 @@
+ # 01  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 02  lgn6  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=2&0MKKey=
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=2&0MKKey=
+ # client = OK
+
+# special/lgn6-dual/present
+--- JS/special/lgn6-dual/present
++++ Next/special/lgn6-dual/present
+@@ -1,12 +1,14 @@
+ # 01  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 02  lgn6  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+ # client = OK
+
+# special/lgn-dual/present
+--- JS/special/lgn-dual/present
++++ Next/special/lgn-dual/present
+@@ -1,23 +1,27 @@
+-# 01  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="2001:db8::42">
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+-# 02  lgn  |  HTTP 200  |  response body = OK
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="2001:db8::42">
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
++
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++# 04  lgn  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 96
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55250
++content-length: 94
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=2001%3Adb8%3A%3A42
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=2001%3Adb8%3A%3A42
+ # client = OK
+
+# special/lgn-dual/missing
+--- JS/special/lgn-dual/missing
++++ Next/special/lgn-dual/missing
+@@ -1,23 +1,27 @@
+-# 01  lgn6  |  HTTP 200  |  response body = <html></html>
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+-# 02  lgn  |  HTTP 200  |  response body = OK
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 200  |  response body = <html></html>
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
++
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++# 04  lgn  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 72
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55250
++content-length: 76
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&0MKKey=Login
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=
+ # client = OK
+
+# special/lgn-dual/empty
+--- JS/special/lgn-dual/empty
++++ Next/special/lgn-dual/empty
+@@ -1,23 +1,27 @@
+-# 01  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="">
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+-# 02  lgn  |  HTTP 200  |  response body = OK
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 200  |  response body = <input name="v6ip" value="">
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
++
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++# 04  lgn  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 78
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55250
++content-length: 76
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=
+ # client = OK
+
+# special/lgn-dual/no-attr
+--- JS/special/lgn-dual/no-attr
++++ Next/special/lgn-dual/no-attr
+@@ -1,23 +1,27 @@
+-# 01  lgn6  |  HTTP 200  |  response body = <input name="v6ip">
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+-# 02  lgn  |  HTTP 200  |  response body = OK
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 200  |  response body = <input name="v6ip">
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
++
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++# 04  lgn  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 72
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55250
++content-length: 76
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&0MKKey=Login
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&0MKKey=Login&v6ip=
+ # client = OK
+
+# special/lgn-dual/denied-first
+--- JS/special/lgn-dual/denied-first
++++ Next/special/lgn-dual/denied-first
+@@ -1,12 +1,19 @@
+-# 01  lgn6  |  HTTP 403  |  response body = error
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 74
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 01  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+-DDDDD=lab001&upass=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
+-# client = ERROR  Request failed with status code 403
++# 02  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
++
++# 03  lgn6  |  HTTP 403  |  response body = error
++POST /V6?https://127.0.0.1:55250 HTTP/1.1
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 72
++
++DDDDD=lab001&upass=A+b%2Bc%26%3D%7E*%21%3A%24%2C%E4%B8%AD&v46s=0&0MKKey=
++# client = ERROR  HTTP status client error (403 Forbidden)
+
+# ascii/sushe/business-denial
+--- JS/ascii/sushe/business-denial
++++ Next/ascii/sushe/business-denial
+@@ -1,9 +1,11 @@
+-# 01  sushe  |  HTTP 200  |  response body = dr1003({"result":0,"msg":"fixture denied"});
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=4983 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++# 01  sushe  |  HTTP 200  |  response body = OK
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
++
++# 02  sushe  |  HTTP 200  |  response body = dr1003({"result":0,"msg":"fixture denied"});
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=2662 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+ # client = OK
+
+# ascii/sushe/login302
+--- JS/ascii/sushe/login302
++++ Next/ascii/sushe/login302
+@@ -1,9 +1,11 @@
+-# 01  sushe  |  HTTP 302  |  response body = OK
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=3606 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++# 01  sushe  |  HTTP 200  |  response body = OK
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+-# client = ERROR  Request failed with status code 302
++# 02  sushe  |  HTTP 302  |  response body = OK
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=2699 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
++
++# client = OK
+
+# ascii/sushe/probe302
+--- JS/ascii/sushe/probe302
++++ Next/ascii/sushe/probe302
+@@ -1,9 +1,6 @@
+-# 01  sushe  |  HTTP 200  |  response body = OK
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=6317 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++# 01  sushe  |  HTTP 302  |  response body = OK
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+-# client = OK
++# client = ERROR  10.21.221.98 没有可用的目标地址
+
+# ascii/auto/offline
+--- JS/ascii/auto/offline
++++ Next/ascii/auto/offline
+@@ -1,68 +1,44 @@
+ # 01  sushe  |  HTTP 503  |  response body = OK
+ GET /check-sushe/v4 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++accept: */*
++host: 127.0.0.1:55247
+
+ # 02  sushe  |  HTTP 503  |  response body = OK
+ GET /check-sushe/v6 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++accept: */*
++host: 127.0.0.1:55247
+
+-# 03  sushe  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++# 03  wlgn  |  HTTP 200  |  response body = OK
++GET /check-wlgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
+
+-# 04  lgn6  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++# 04  sushe  |  HTTP 200  |  response body = OK
++GET /check-sushe HTTP/1.1
++accept: */*
++host: 127.0.0.1:55247
+
+-# 05  lgn  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
++# 05  lgn6  |  HTTP 200  |  response body = OK
++GET /check-lgn6 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55249
+
+-# 06  wlgn-probe  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55251
+-Connection: close
++# 06  lgn  |  HTTP 200  |  response body = OK
++GET /check-lgn HTTP/1.1
++accept: */*
++host: 127.0.0.1:55250
+
+ # 07  wlgn  |  HTTP 200  |  response body = OK
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=711 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55248
+-Connection: close
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=927 HTTP/1.1
++accept: */*
++host: 127.0.0.1:55248
+
+ # 08  lgn6  |  HTTP 200  |  response body = OK
+ POST / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-Content-Type: application/x-www-form-urlencoded
+-User-Agent: axios/1.13.6
+-Content-Length: 41
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
++content-type: application/x-www-form-urlencoded
++accept: */*
++host: 127.0.0.1:55249
++content-length: 41
+
+ DDDDD=lab001&upass=Demo123&v46s=2&0MKKey=
+ # client = OK
+
+# ascii/auto/online
+--- JS/ascii/auto/online
++++ Next/ascii/auto/online
+@@ -1,49 +1,11 @@
+ # 01  sushe  |  HTTP 200  |  response body = OK
+ GET /check-sushe/v4 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
++accept: */*
++host: 127.0.0.1:55247
+
+ # 02  sushe  |  HTTP 200  |  response body = OK
+ GET /check-sushe/v6 HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
+-
+-# 03  sushe  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55247
+-Connection: close
+-
+-# 04  lgn6  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55249
+-Connection: close
+-
+-# 05  lgn  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55250
+-Connection: close
+-
+-# 06  wlgn-probe  |  HTTP 200  |  response body = OK
+-GET / HTTP/1.1
+-Accept: application/json, text/plain, */*
+-User-Agent: axios/1.13.6
+-Accept-Encoding: gzip, compress, deflate, br
+-Host: 127.0.0.1:55251
+-Connection: close
++accept: */*
++host: 127.0.0.1:55247
+
+ # client = OK

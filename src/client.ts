@@ -19,17 +19,20 @@ export interface Settings {
   addressGroups: Record<Service, string[]>
 }
 export interface Traffic { usedTraffic: string; totalTraffic: string; balance: string }
-export interface Snapshot { checkedAt: number; connectivity: { ipv4: boolean | null; ipv6: boolean }; traffic: Traffic | null }
-interface Entry { id: number; at: number; level: Level; message: string }
+export interface Snapshot { checkedAt: number; connectivity: { ipv4: boolean | null; ipv6: boolean } }
+export interface TrafficSnapshot { updatedAt: number; data: Traffic }
+export interface Entry { id: number; at: number; level: Level; message: string }
 function isLoggedError(value: unknown): value is Entry {
   if (!value || typeof value !== 'object') return false
   const entry = value as Partial<Entry>
   return entry.level === 'error' && typeof entry.id === 'number' &&
     typeof entry.at === 'number' && typeof entry.message === 'string'
 }
-interface Release { version: string; releaseNotes: string }
-interface Credentials { username: string; password: string }
-interface View { settings: Settings; snapshot: Snapshot | null; logs: Entry[]; transport: string; release: Release | null }
+export interface Release { version: string; releaseNotes: string }
+export interface Credentials { username: string; password: string }
+export interface Accounts { entries: Credentials[]; selected: number | null }
+export const hasCredentials = (entry?: Credentials) => !!(entry?.username.trim() && entry.password.trim())
+interface View { settings: Settings; snapshot: Snapshot | null; traffic: TrafficSnapshot | null; logs: Entry[]; transport: string; tcpWarning: boolean; release: Release | null }
 export type Patch = Partial<Settings> | ((previous: Settings) => Partial<Settings>)
 export type Save = (patch: Patch) => Promise<boolean>
 export const clockTime = (at?: number) => at ? new Date(at).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
@@ -37,18 +40,18 @@ export const clockTime = (at?: number) => at ? new Date(at).toLocaleTimeString('
 export function useClient() {
   const settings = ref<Settings | null>(null)
   const snapshot = ref<Snapshot | null>(null)
+  const traffic = ref<TrafficSnapshot | null>(null)
   const logs = ref<Entry[]>([])
   const transport = ref('')
+  const tcpWarning = ref(false)
   const release = ref<Release | null>(null)
   const initializing = ref(true)
-  const credentials = ref<Credentials>({ username: '', password: '' })
-  const credentialsReady = ref(false)
+  const accounts = ref<Accounts | null>(null)
+  const accountsSaving = ref(false)
   const unlisten: UnlistenFn[] = []
   let disposed = false
   let cleared = 0
   let localId = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let credentialQueue = Promise.resolve()
   let settingsQueue = Promise.resolve()
 
   function mergeLogs(entries: Entry[]) {
@@ -73,7 +76,9 @@ export function useClient() {
     if (value && (!snapshot.value || snapshot.value.checkedAt <= value.checkedAt)) snapshot.value = value
   }
   onMounted(async () => {
+    let sawTraffic = false
     let sawTransport = false
+    let sawTcpWarning = false
     let sawRelease = false
     async function bind<T>(event: string, handler: (value: T) => void) {
       const stop = await listen<T>(event, ({ payload }) => handler(payload))
@@ -83,37 +88,37 @@ export function useClient() {
     try {
       await Promise.all([
         bind<Entry>('log-entry', e => mergeLogs([e])), bind<Snapshot>('network-status', accept),
+        bind<TrafficSnapshot | null>('traffic-status', v => { sawTraffic = true; traffic.value = v }),
         bind<string>('transport', v => { sawTransport = true; transport.value = v }),
+        bind<boolean>('tcp-warning', v => { sawTcpWarning = true; tcpWarning.value = v }),
         bind<Release>('release', v => { sawRelease = true; release.value = v }),
       ])
       const initial = await invoke<View>('initial_state')
       settings.value = initial.settings
       accept(initial.snapshot)
+      if (!sawTraffic) traffic.value = initial.traffic
       mergeLogs(initial.logs)
       if (!sawTransport) transport.value = initial.transport
+      if (!sawTcpWarning) tcpWarning.value = initial.tcpWarning
       if (!sawRelease) release.value = initial.release
-      try { credentials.value = await invoke<Credentials>('get_credentials') }
+      try { accounts.value = await invoke<Accounts>('get_accounts') }
       catch (e) { await reportError(e, '读取凭证失败') }
-      finally { credentialsReady.value = true }
     } catch (e) { await reportError(e, '初始化失败') }
     finally { initializing.value = false }
   })
-  function saveCredentials() {
-    if (timer) clearTimeout(timer)
-    timer = undefined
-    if (!credentialsReady.value) return
-    const value = { ...credentials.value }
-    credentialQueue = credentialQueue.then(async () => {
-      try { await invoke('set_credentials', { value }) }
-      catch (e) { await reportError(e, '保存凭证失败') }
-    })
+  async function saveAccounts(value: Accounts): Promise<boolean> {
+    if (!accounts.value || accountsSaving.value) return false
+    accountsSaving.value = true
+    try {
+      await invoke('set_accounts', { value })
+      accounts.value = value
+      return true
+    } catch (e) {
+      await reportError(e, '保存凭证失败')
+      return false
+    } finally { accountsSaving.value = false }
   }
-  function editCredential(key: keyof Credentials, value: string | number) {
-    credentials.value[key] = String(value)
-    clearTimeout(timer)
-    timer = setTimeout(saveCredentials, 350)
-  }
-  onBeforeUnmount(() => { disposed = true; unlisten.forEach(stop => stop()); if (timer) saveCredentials() })
+  onBeforeUnmount(() => { disposed = true; unlisten.forEach(stop => stop()) })
   const save: Save = patch => {
     const job = settingsQueue.then(async () => {
       if (!settings.value) return false
@@ -133,5 +138,5 @@ export function useClient() {
       logs.value = logs.value.filter(e => e.id > cleared || e.id < localCutoff)
     } catch (e) { await reportError(e, '清空日志失败') }
   }
-  return { settings, snapshot, logs, transport, release, credentials, credentialsReady, initializing, reportError, save, clear, editCredential, saveCredentials, accept }
+  return { settings, snapshot, traffic, logs, transport, tcpWarning, release, accounts, accountsSaving, initializing, reportError, save, clear, saveAccounts, accept }
 }

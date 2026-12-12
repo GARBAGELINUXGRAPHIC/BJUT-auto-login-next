@@ -1,29 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { AppleButton, AppleDialog, AppleInput, AppleSegmentedControl } from 'apptify'
 import type { Settings, Service, Save } from './client'
+import AddressGroup from './components/AddressGroup.vue'
+import { IconKey, IconList, IconSettings, IconWifi } from './components/Icons'
+import { IconTerminal2 } from '@tabler/icons-vue'
+
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ settings: Settings; save: Save }>()
 const services: { value: Service; label: string }[] = [
   { value: 'sushe', label: '宿舍' }, { value: 'lgn', label: 'lgn' },
   { value: 'lgn6', label: 'lgn6' }, { value: 'wlgn', label: 'wlgn' },
 ]
-function isDomain(address: string) {
-  const host = address.includes('://') ? new URL(address).hostname : address
-  return !host.includes(':') && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
-}
-const addressGroups = computed(() => Object.fromEntries(services.map(({ value: key }) => [
-  key, props.settings.addressGroups[key]
-    .map(address => ({ address, domain: isDomain(address) }))
-    .sort((a, b) => Number(b.domain) - Number(a.domain)),
-])))
-const editing = ref<Partial<Record<Service, string>>>({})
-const adding = ref<Partial<Record<Service, boolean>>>({})
-const addFields: Partial<Record<Service, InstanceType<typeof AppleInput> | null>> = {}
-const inputs = ref<Partial<Record<Service, string>>>({})
-const saving = ref<Partial<Record<Service, boolean>>>({})
-const groupErrors = ref<Partial<Record<Service, string>>>({})
 const modes = [{ value: 'http', label: 'HTTP 轮询' }, { value: 'tcp_keep_alive', label: 'TCP 保活 (Beta)' }]
 const auth = [{ value: 'dual', label: 'IPv4 + IPv6' }, { value: 'lgn6-only', label: '仅 lgn6' }]
 const levels = [{ value: 'debug', label: '调试' }, { value: 'info', label: '信息' }, { value: 'warn', label: '警告' }, { value: 'error', label: '错误' }]
@@ -32,80 +21,35 @@ const feedback = ref<Partial<Record<Endpoint, { url: string; mark: string }>>>({
 const testing = ref('')
 const families = [{key: 'ipv4TestUrl', label: 'IPv4'}, {key: 'ipv6TestUrl', label: 'IPv6'}] as const
 const draft = ref(JSON.parse(JSON.stringify(props.settings)) as Settings)
+const minimumSeconds = 5
+const maximumSeconds = 2_147_483.647
+const intervalSeconds = ref(String(props.settings.pollingInterval / 1000))
+const intervalError = ref('')
 watch(open, visible => {
   if (visible) {
     draft.value = JSON.parse(JSON.stringify(props.settings))
+    intervalSeconds.value = String(props.settings.pollingInterval / 1000)
+    intervalError.value = ''
     feedback.value = {}
-    editing.value = {}
-    adding.value = {}
-    inputs.value = {}
-    groupErrors.value = {}
   }
 })
 async function saveField<K extends keyof Settings>(key: K, value: Settings[K]) {
   await props.save({ [key]: value })
 }
-function edit(key: Service, address: string) {
-  if (saving.value[key] || editing.value[key] === address) return
-  delete adding.value[key]
-  editing.value[key] = address
-  inputs.value[key] = address
-  delete groupErrors.value[key]
-}
-function reset(key: Service) {
-  delete editing.value[key]
-  delete adding.value[key]
-  delete inputs.value[key]
-  delete groupErrors.value[key]
-}
-function closeOnBlur(key: Service, event: FocusEvent) {
-  const form = event.currentTarget as HTMLFormElement
-  if (form.contains(event.relatedTarget as Node | null) || saving.value[key]) return
-  reset(key)
-}
-async function add(key: Service) {
-  reset(key)
-  adding.value[key] = true
-  await nextTick()
-  addFields[key]?.focus()
-}
-function closeDialog(_value: unknown, reason: string) {
-  if (reason === 'escape') {
-    const group = document.activeElement?.closest<HTMLElement>('.address-group')
-    const key = services.find(service => service.value === group?.dataset.service)?.value
-    if (key && (editing.value[key] || adding.value[key])) {
-      reset(key)
-      return
-    }
+async function saveInterval(value: string) {
+  const seconds = Number(value)
+  const milliseconds = Math.round(seconds * 1000)
+  if (!Number.isFinite(seconds) || seconds < minimumSeconds) {
+    intervalError.value = '轮询间隔不得低于 5 秒。'
+    return
   }
-  open.value = false
-}
-async function changeGroup(key: Service, change: (group: string[]) => string[]) {
-  if (saving.value[key]) return false
-  saving.value[key] = true
-  try {
-    const ok = await props.save(s => ({ addressGroups: { ...s.addressGroups, [key]: change(s.addressGroups[key]) } }))
-    groupErrors.value[key] = ok ? '' : '保存失败，请检查地址或重复项。'
-    return ok
-  } finally { saving.value[key] = false }
-}
-async function submitAddress(key: Service) {
-  if (saving.value[key]) return
-  const value = inputs.value[key]?.trim()
-  const previous = editing.value[key]
-  if (!value) return
-  const focused = document.activeElement as HTMLElement | null
-  if (await changeGroup(key, g => previous ? g.map(a => a === previous ? value : a) : [...g, value])) {
-    reset(key)
-  } else {
-    await nextTick()
-    // Disabling the field during save can move focus to the document body.
-    if (document.activeElement === document.body && focused?.isConnected) focused.focus()
-    else if (!focused?.closest('form')?.contains(document.activeElement)) reset(key)
+  if (seconds > maximumSeconds || Math.abs(seconds * 1000 - milliseconds) > 1e-6) {
+    intervalError.value = '请输入有效的秒数，最多三位小数。'
+    return
   }
-}
-async function removeAddress(key: Service, address: string) {
-  if (await changeGroup(key, g => g.filter(a => a !== address)) && editing.value[key] === address) reset(key)
+  if (!await props.save({ pollingInterval: milliseconds }) && intervalSeconds.value === value) {
+    intervalError.value = '保存轮询间隔失败。'
+  }
 }
 async function test(key: Endpoint) {
   const results = feedback.value
@@ -123,103 +67,103 @@ async function test(key: Endpoint) {
     setTimeout(() => { if (results[key] === entry) delete results[key] }, 1500)
   }
 }
+async function openDevtools() {
+  try { await invoke('open_devtools') } catch { /* ignore */ }
+}
 </script>
 <template>
-  <AppleDialog :model-value="open" class="campus-dialog settings-dialog" title="高级设置" :width="620" :show-footer="false" @close="closeDialog">
+  <AppleDialog v-model="open" size="m" class="campus-dialog settings-dialog" title="高级设置" :width="640" :show-footer="false">
+    <template #title><IconSettings />高级设置</template>
     <div class="advanced">
-      <div class="segment-row">
-        <span>认证模式</span>
-        <AppleSegmentedControl aria-label="认证模式" :items="auth" :model-value="settings.authMode"
-          :style="{ '--segment-count': auth.length, '--segment-index': auth.findIndex(item => item.value === settings.authMode) }"
-          @change="v => saveField('authMode', v as Settings['authMode'])" />
-      </div>
-      <div class="segment-row">
-        <span>日志等级</span>
-        <AppleSegmentedControl aria-label="日志等级" :items="levels" :model-value="settings.logLevel"
-          :style="{ '--segment-count': levels.length, '--segment-index': levels.findIndex(item => item.value === settings.logLevel) }"
-          @change="v => saveField('logLevel', v as Settings['logLevel'])" />
-      </div>
-
-      <section class="address-groups" aria-labelledby="endpoints-title">
-        <div class="address-heading">
-          <h3 id="endpoints-title" class="section-title">认证端点(点击可直接编辑)</h3>
+      <section class="dialog-section" aria-labelledby="endpoints-title">
+        <h3 id="endpoints-title"><IconKey />认证端点</h3>
+        <div class="segment-row">
+          <span>认证模式</span>
+          <AppleSegmentedControl size="m" aria-label="认证模式" :items="auth" :model-value="settings.authMode"
+            @change="v => saveField('authMode', v as Settings['authMode'])" />
         </div>
-        <div v-for="{ value: key, label } in services" :key="key" class="address-group" :data-service="key" role="group" :aria-label="label + ' 地址群组'">
-          <strong>{{ label }}</strong>
-          <div class="group-content">
-            <div class="group-members">
-              <form v-for="{ address } in addressGroups[key]" :key="address" class="address-pill"
-                :class="{ 'is-editing': editing[key] === address }"
-                @submit.prevent="submitAddress(key)" @focusout="closeOnBlur(key, $event)">
-                <span class="address-measure" aria-hidden="true">{{ address }}</span>
-                <AppleInput :model-value="editing[key] === address ? inputs[key] : address" :readonly="editing[key] !== address"
-                  :aria-label="label + '地址 ' + address" aria-describedby="endpoints-hint" :disabled="saving[key]"
-                  title="点击编辑；Enter 保存，Esc 或失焦取消" spellcheck="false" autocomplete="off"
-                  @focus="edit(key, address)" @click="edit(key, address)" @update:model-value="value => inputs[key] = String(value)"
-                  @keydown.esc.stop.prevent="reset(key)">
-                  <template #suffix>
-                    <AppleButton :type="editing[key] === address ? 'submit' : 'button'" icon-only class="address-action"
-                      :label="(editing[key] === address ? '保存 ' : '删除 ') + address"
-                      :disabled="saving[key] || (editing[key] === address && !inputs[key]?.trim())"
-                      @mousedown.prevent
-                      @click="editing[key] !== address && removeAddress(key, address)">
-                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path v-if="editing[key] === address" d="m5 12 4 4L19 6" />
-                        <path v-else d="m7 7 10 10M7 17 17 7" />
-                      </svg>
-                    </AppleButton>
-                  </template>
-                </AppleInput>
-              </form>
-              <div class="address-add-slot" :class="{ 'is-open': adding[key] }">
-                <Transition name="address-create">
-                  <form v-if="adding[key]" class="address-pill address-new" @submit.prevent="submitAddress(key)" @focusout="closeOnBlur(key, $event)">
-                    <AppleInput :ref="el => { addFields[key] = el as InstanceType<typeof AppleInput> | null }"
-                      v-model="inputs[key]" :aria-label="'新增' + label + '地址'" :disabled="saving[key]"
-                      placeholder="IP、域名或 URL" title="Enter 添加，Esc 或失焦取消" spellcheck="false" autocomplete="off"
-                      @keydown.esc.stop.prevent="reset(key)">
-                      <template #suffix>
-                        <AppleButton type="submit" variant="primary" icon-only class="address-action"
-                          :label="'确认添加' + label + '地址'" :disabled="saving[key] || !inputs[key]?.trim()" @mousedown.prevent>
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
-                            stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                        </AppleButton>
-                      </template>
-                    </AppleInput>
-                  </form>
-                </Transition>
-                <Transition name="address-toggle">
-                  <AppleButton v-if="!adding[key]" variant="outline" icon-only class="address-add" :label="'添加' + label + '地址'"
-                    :disabled="saving[key]" @click="add(key)">
-                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"
-                      stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                  </AppleButton>
-                </Transition>
-              </div>
-            </div>
-            <p v-if="groupErrors[key]" class="tip" role="alert">{{ groupErrors[key] }}</p>
-          </div>
+	      <span>端点配置</span><span id="endpoints-hint" class="tip">&nbsp;&nbsp;并发检测组内地址，使用最先成功响应的地址。点击地址编辑，按 Enter 保存，Esc 取消。</span>
+        <div class="address-groups">
+          <AddressGroup v-for="{ value: key, label } in services" :key="key" :service="key" :label="label"
+            :addresses="settings.addressGroups[key]" :save="save" />
         </div>
       </section>
 
-      <div v-for="{ key, label } in families" :key="key" class="endpoint">
-        <AppleInput v-model="draft[key]" :label="label + ' 测试网址'" placeholder="IP、域名或 HTTP(S) 地址"
-          @change="v => saveField(key, String(v).trim())" />
-        <AppleButton variant="outline" :loading="testing === key" :disabled="!!testing"
-          :data-result="feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : ''"
-          :aria-label="label + ' 测试 ' + (feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : '')"
-          @click="test(key)">测试</AppleButton>
-      </div>
-
-      <div class="monitor-settings">
+      <section class="dialog-section monitor-settings" aria-labelledby="monitor-title">
+        <h3 id="monitor-title"><IconWifi />网络检测</h3>
         <div class="segment-row">
-          <AppleSegmentedControl label="后台检测方式" :items="modes" :model-value="settings.monitorMode"
-            :style="{ '--segment-count': modes.length, '--segment-index': modes.findIndex(item => item.value === settings.monitorMode) }"
+          <span>后台检测方式</span>
+          <AppleSegmentedControl size="m" aria-label="后台检测方式" :items="modes" :model-value="settings.monitorMode"
             @change="v => saveField('monitorMode', v as Settings['monitorMode'])" />
         </div>
-        <p v-if="settings.monitorMode === 'tcp_keep_alive'" class="tip">利用 TCP Keep-alive 特性探测网络状态，更省流量更省电。</p>
-      </div>
+        <p v-if="settings.monitorMode === 'tcp_keep_alive'" class="tip">连接稳定时使用 TCP 保活，断开后立即通过 HTTP 复查。</p>
+        <div class="monitor-fields">
+          <div v-for="{ key, label } in families" :key="key" class="endpoint">
+            <label :for="key">{{ label }}</label>
+            <AppleInput :id="key" v-model="draft[key]" size="m" :aria-label="label + ' 测试网址'"
+              placeholder="IP、域名或 HTTP(S) 地址" autocomplete="off" spellcheck="false"
+              @change="v => saveField(key, String(v).trim())">
+              <template #suffix>
+                <AppleButton size="s" variant="borderless" :loading="testing === key" :disabled="!!testing"
+                  :data-result="feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : ''"
+                  :aria-label="label + ' 测试 ' + (feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : '')"
+                  @click="test(key)">测试</AppleButton>
+              </template>
+            </AppleInput>
+          </div>
+          <div class="interval-row">
+            <label for="poll-interval">轮询间隔</label>
+            <span class="tip">最短 5 秒，可输入三位以内小数</span>
+            <AppleInput id="poll-interval" v-model="intervalSeconds" size="m" type="number" aria-label="轮询间隔（秒）"
+              :min="minimumSeconds" :max="maximumSeconds" step="0.001"
+              :aria-describedby="intervalError ? 'poll-error' : undefined"
+              @update:model-value="intervalError = ''" @change="saveInterval"
+              @keydown.enter.prevent="($event.target as HTMLInputElement).blur()">
+              <template #suffix>秒</template>
+            </AppleInput>
+          </div>
+          <p v-if="intervalError" id="poll-error" role="alert" class="dialog-error">{{ intervalError }}</p>
+        </div>
+      </section>
+
+      <section class="dialog-section" aria-labelledby="misc-title">
+        <h3 id="misc-title"><IconList />杂项</h3>
+        <div class="segment-row">
+          <span>日志等级</span>
+          <AppleSegmentedControl size="m" aria-label="日志等级" :items="levels" :model-value="settings.logLevel"
+            @change="v => saveField('logLevel', v as Settings['logLevel'])" />
+        </div>
+        <div class="devtools-row">
+          <span>开发者工具</span>
+          <AppleButton size="m" variant="borderless" :icon="IconTerminal2" @click="openDevtools">打开 DevTools</AppleButton>
+        </div>
+      </section>
     </div>
   </AppleDialog>
 </template>
+
+<style scoped>
+.advanced { display: grid; gap: 10px; }
+.advanced > .dialog-section { padding-block: 12px; }
+.segment-row, .devtools-row, .interval-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.dialog-section > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.dialog-section > h3 svg { color: var(--primary); }
+.segment-row > .apple-field { width: min(66%, 19rem); }
+.address-groups, .monitor-fields { display: grid; gap: 8px; margin-top: 10px; }
+.tip { margin: 6px 0 0; }
+.endpoint { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 10px; align-items: center; }
+.endpoint label { font-weight: 500; }
+.endpoint .apple-button { color: var(--apple-accent); min-width: 3.5rem; }
+.interval-row .tip { margin: 0 auto 0 0; }
+.interval-row > .apple-field { width: 7rem; }
+.interval-row :deep(input) { text-align: right; }
+.devtools-row { margin-top: 8px; }
+@media (max-width: 34rem) {
+  .segment-row { align-items: stretch; flex-direction: column; }
+  .segment-row > .apple-field { width: 100%; }
+  .segment-row :deep(.apple-segmented__item) { flex-basis: 0; padding-inline: 3px; }
+  .interval-row > .apple-field { width: 6rem; }
+}
+</style>

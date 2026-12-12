@@ -7,6 +7,8 @@ use std::{
 };
 use url::Url;
 
+const MIN_POLLING_INTERVAL_MS: u64 = 5_000;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthMode {
@@ -47,7 +49,11 @@ impl Default for AddressGroups {
             sushe: vec!["10.21.221.98".into()],
             wlgn: vec!["wlgn.bjut.edu.cn".into(), "10.21.251.3".into()],
             lgn: vec!["lgn.bjut.edu.cn".into(), "172.30.201.10".into()],
-            lgn6: vec!["lgn6.bjut.edu.cn".into(), "[2001:da8:216:30c9::2]".into()],
+            lgn6: vec![
+                "lgn6.bjut.edu.cn".into(),
+                "[2001:da8:216:30c9::2]".into(),
+                "[2001:da8:216:30c9::a]".into(),
+            ],
         }
     }
 }
@@ -150,8 +156,11 @@ pub fn test_url(s: &str) -> Result<Url, String> {
 
 impl Settings {
     pub fn validate(&mut self) -> Result<(), String> {
-        if !(1..=2_147_483_647).contains(&self.polling_interval) {
-            return Err("HTTP 轮询间隔超出范围".into());
+        if self.polling_interval < MIN_POLLING_INTERVAL_MS {
+            return Err("轮询间隔不得低于 5 秒".into());
+        }
+        if self.polling_interval > 2_147_483_647 {
+            return Err("轮询间隔超出范围".into());
         }
         if !matches!(self.theme.as_str(), "auto" | "light" | "dark") {
             return Err("主题无效".into());
@@ -221,12 +230,15 @@ fn read_settings(bytes: &[u8]) -> Result<(Settings, bool), String> {
                         .flatten()
                         .filter_map(|v| v.as_str()),
                 );
+                let mut preferred = Vec::new();
                 for value in values {
                     let address = normalize_address(value)?;
-                    if !group.contains(&address) {
-                        group.push(address);
+                    if !preferred.contains(&address) {
+                        preferred.push(address);
                     }
                 }
+                group.retain(|address| !preferred.contains(address));
+                group.splice(..0, preferred);
             }
         }
     }
@@ -259,6 +271,10 @@ pub fn load(path: &Path, old_root: &Path) -> Result<(Settings, bool), String> {
         }
         Err(e) => return Err(e.to_string()),
     };
+    if settings.polling_interval < MIN_POLLING_INTERVAL_MS {
+        settings.polling_interval = MIN_POLLING_INTERVAL_MS;
+        save_current_format = true;
+    }
     settings.validate()?;
     if save_current_format || !path.exists() {
         save_json(path, &settings).map_err(|e| e.to_string())?;
@@ -269,6 +285,27 @@ pub fn load(path: &Path, old_root: &Path) -> Result<(Settings, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_interval_requires_five_seconds_and_upgrades_existing_preferences() {
+        let mut settings = Settings {
+            polling_interval: 4_999,
+            ..Settings::default()
+        };
+        assert!(settings.validate().is_err());
+        settings.polling_interval = 5_000;
+        assert!(settings.validate().is_ok());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"pollingInterval":"4999","theme":"dark"}"#).unwrap();
+        let (loaded, _) = load(&path, dir.path()).unwrap();
+        assert_eq!(loaded.polling_interval, 5_000);
+        assert_eq!(loaded.theme, "dark");
+        let persisted: Settings = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(persisted.polling_interval, 5_000);
+    }
+
     #[test]
     fn import_electron_preferences_once_and_exclude_secrets() {
         let root = tempfile::tempdir().unwrap();
@@ -295,7 +332,7 @@ mod tests {
         assert_eq!(s.theme, "dark");
         assert_eq!(
             s.address_groups.lgn,
-            ["lgn.bjut.edu.cn", "172.30.201.10", "test.example"]
+            ["test.example", "lgn.bjut.edu.cn", "172.30.201.10"]
         );
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(json.get("networkOverrides").is_none());

@@ -8,20 +8,24 @@ mod settings;
 mod updates;
 mod vault;
 
-use network::{Credentials, Network, Route};
-use runtime::{CheckError, Log, Runtime, Snapshot, log, log_error};
+use network::{Network, Route};
+use runtime::{Check, CheckError, Log, Runtime, Snapshot, log, log_error};
 use serde::Serialize;
 use settings::{Level, Settings};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
+use vault::Accounts;
 
 #[derive(Serialize)]
 struct View {
     settings: Settings,
     snapshot: Option<Snapshot>,
+    traffic: Option<runtime::TrafficSnapshot>,
     logs: Vec<runtime::Log>,
     transport: String,
+    #[serde(rename = "tcpWarning")]
+    tcp_warning: bool,
     release: Option<updates::Release>,
 }
 #[tauri::command]
@@ -29,8 +33,10 @@ fn initial_state(state: State<'_, Runtime>) -> View {
     View {
         settings: state.current().0,
         snapshot: state.snapshot.lock().unwrap().clone(),
+        traffic: state.traffic.lock().unwrap().clone(),
         logs: state.logs.lock().unwrap().1.iter().cloned().collect(),
         transport: state.transport.lock().unwrap().clone(),
+        tcp_warning: state.tcp_warning.load(std::sync::atomic::Ordering::Relaxed),
         release: state.updates.pending.lock().unwrap().clone(),
     }
 }
@@ -57,7 +63,9 @@ fn save_settings(
     let changed = config.settings.network_changed(&value);
     let update = config.settings.auto_update != value.auto_update;
     let startup = config.settings.start_on_login != value.start_on_login;
-    let network = if config.settings.address_groups != value.address_groups {
+    let network = if config.settings.address_groups != value.address_groups
+        || config.settings.auth_mode != value.auth_mode
+    {
         Some(Network::new(&value)?)
     } else {
         None
@@ -119,28 +127,31 @@ fn save_settings(
     Ok(value)
 }
 #[tauri::command]
-async fn get_credentials(app: AppHandle, state: State<'_, Runtime>) -> Result<Credentials, Log> {
+async fn get_accounts(app: AppHandle, state: State<'_, Runtime>) -> Result<Accounts, Log> {
     log(&app, Level::Debug, "正在读取已保存的凭证…");
-    let credentials = state
-        .credentials()
+    let accounts = state
+        .accounts()
         .await
         .map_err(|e| log_error(&app, format!("读取凭证失败：{e}")))?;
-    let message = if credentials.complete() {
+    let message = if accounts
+        .selected_credentials()
+        .is_some_and(|c| c.complete())
+    {
         "已加载保存的凭证"
     } else {
         "未找到完整的已保存凭证"
     };
     log(&app, Level::Debug, message);
-    Ok(credentials)
+    Ok(accounts)
 }
 #[tauri::command]
-async fn set_credentials(
+async fn set_accounts(
     app: AppHandle,
     state: State<'_, Runtime>,
-    value: Credentials,
+    value: Accounts,
 ) -> Result<(), Log> {
     let fallback = state
-        .save_credentials(value)
+        .save_accounts(value)
         .await
         .map_err(|e| log_error(&app, format!("保存凭证失败：{e}")))?;
     if fallback {
@@ -150,25 +161,29 @@ async fn set_credentials(
 }
 #[tauri::command]
 async fn refresh(app: AppHandle) -> Result<Snapshot, CheckError> {
-    let snapshot = runtime::check(&app, false, None).await?;
-    let state = app.state::<Runtime>();
-    if !snapshot.connectivity.online()
-        && state.current().0.monitor_mode == settings::MonitorMode::TcpKeepAlive
-    {
-        state.restart();
-    }
-    Ok(snapshot)
+    runtime::check(&app, Check::Refresh).await
+}
+#[tauri::command]
+async fn refresh_traffic(app: AppHandle) -> Result<(), CheckError> {
+    runtime::refresh_traffic(&app).await
 }
 #[tauri::command]
 async fn login(
     app: AppHandle,
+    state: State<'_, Runtime>,
     route: Route,
-    credentials: Credentials,
 ) -> Result<Snapshot, CheckError> {
-    if !credentials.complete() {
-        return Err(CheckError::Message("请输入学号和密码"));
-    }
-    runtime::check(&app, false, Some((route, credentials))).await
+    let accounts = state
+        .accounts()
+        .await
+        .map_err(|e| CheckError::Logged(log_error(&app, format!("读取凭证失败：{e}"))))?;
+    let credentials = accounts
+        .selected_credentials()
+        .cloned()
+        .map(|c| c.for_manual_login())
+        .filter(|c| c.complete())
+        .ok_or(CheckError::Message("请先添加并选择校园网账号"))?;
+    runtime::check(&app, Check::Login(route, credentials)).await
 }
 #[tauri::command]
 async fn test_endpoint(
@@ -219,6 +234,10 @@ fn open_download(app: AppHandle) -> Result<(), String> {
         .open_url(updates::DOWNLOAD, None::<&str>)
         .map_err(|e| e.to_string())
 }
+#[tauri::command]
+fn open_devtools(window: tauri::WebviewWindow) {
+    window.open_devtools();
+}
 
 fn main() {
     tauri::Builder::default()
@@ -230,16 +249,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             initial_state,
             save_settings,
-            get_credentials,
-            set_credentials,
+            get_accounts,
+            set_accounts,
             refresh,
+            refresh_traffic,
             login,
             test_endpoint,
             record_error,
             clear_logs,
             check_updates,
             dismiss_release,
-            open_download
+            open_download,
+            open_devtools
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -285,7 +306,7 @@ fn main() {
                 if tcp && stale {
                     let app = window.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = refresh(app).await;
+                        let _ = runtime::check(&app, Check::Focus).await;
                     });
                 }
             }

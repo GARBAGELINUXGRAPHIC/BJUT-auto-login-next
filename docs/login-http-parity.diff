@@ -1,0 +1,208 @@
+# BJUT-auto-login JS 1572fa6 / Next after compatibility changes
+# Receiver-side HTTP/1.1. Each hunk compares one complete request, displaying only differing lines.
+# Independent probes are paired by endpoint. Sequential requests retain arrival order.
+# Outcome is the login function return. Local endpoint authorities match between clients.
+# All remaining bytes, including CRLF, header order and bodies, were checked before rendering.
+
+# ascii/sushe/present | 1 requests per client | OK
+--- JS/ascii/sushe/present/1
++++ Next/ascii/sushe/present/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=3389 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=3537 HTTP/1.1
+
+# ascii/wlgn/present | 1 requests per client | OK
+--- JS/ascii/wlgn/present/1
++++ Next/ascii/wlgn/present/1
+@@ -1 +1 @@
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=112 HTTP/1.1
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=199 HTTP/1.1
+
+# ascii/lgn6/present | 1 requests per client | OK
+
+# ascii/lgn6-dual/present | 1 requests per client | OK
+
+# ascii/lgn-dual/present | 2 requests per client | OK
+--- JS/ascii/lgn-dual/present/1
++++ Next/ascii/lgn-dual/present/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/sushe/present | 1 requests per client | OK
+--- JS/special/sushe/present/1
++++ Next/special/sushe/present/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=3691 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=A%20b%2Bc%26%3D~%2A%21%3A%24%2C%E4%B8%AD&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=7531 HTTP/1.1
+
+# special/wlgn/present | 1 requests per client | OK
+--- JS/special/wlgn/present/1
++++ Next/special/wlgn/present/1
+@@ -1 +1 @@
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=A+b%2Bc%26%3D~*!:$,%E4%B8%AD&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=369 HTTP/1.1
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=A+b%2Bc%26%3D~*!:$,%E4%B8%AD&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=74 HTTP/1.1
+
+# special/lgn6/present | 1 requests per client | OK
+
+# special/lgn6-dual/present | 1 requests per client | OK
+
+# special/lgn-dual/present | 2 requests per client | OK
+--- JS/special/lgn-dual/present/1
++++ Next/special/lgn-dual/present/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# punctuation/sushe/present | 1 requests per client | OK
+--- JS/punctuation/sushe/present/1
++++ Next/punctuation/sushe/present/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=U%20A%2B%40%E4%B8%AD%40campus&user_password=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20%21%22%23%24%25%26%27%28%29%2A%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F%E2%98%83%F0%9F%98%80&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=1192 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=U%20A%2B%40%E4%B8%AD%40campus&user_password=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20%21%22%23%24%25%26%27%28%29%2A%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F%E2%98%83%F0%9F%98%80&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=8486 HTTP/1.1
+
+# punctuation/wlgn/present | 1 requests per client | OK
+--- JS/punctuation/wlgn/present/1
++++ Next/punctuation/wlgn/present/1
+@@ -1 +1 @@
+-GET /drcom/login?callback=dr1002&DDDDD=U+A%2B%40%E4%B8%AD&upass=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F+!%22%23$%25%26'()*%2B,-.%2F0123456789:%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F%E2%98%83%F0%9F%98%80&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=888 HTTP/1.1
++GET /drcom/login?callback=dr1002&DDDDD=U+A%2B%40%E4%B8%AD&upass=%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F+!%22%23$%25%26'()*%2B,-.%2F0123456789:%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F%E2%98%83%F0%9F%98%80&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=409 HTTP/1.1
+
+# punctuation/lgn6/present | 1 requests per client | OK
+
+# punctuation/lgn6-dual/present | 1 requests per client | OK
+
+# punctuation/lgn-dual/present | 2 requests per client | OK
+--- JS/punctuation/lgn-dual/present/1
++++ Next/punctuation/lgn-dual/present/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/missing | 2 requests per client | OK
+--- JS/special/lgn-dual/missing/1
++++ Next/special/lgn-dual/missing/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/empty | 2 requests per client | OK
+--- JS/special/lgn-dual/empty/1
++++ Next/special/lgn-dual/empty/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/no-attr | 2 requests per client | OK
+--- JS/special/lgn-dual/no-attr/1
++++ Next/special/lgn-dual/no-attr/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/denied-first | 1 requests per client | ERROR
+--- JS/special/lgn-dual/denied-first/1
++++ Next/special/lgn-dual/denied-first/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# ascii/sushe/business-denial | 1 requests per client | OK
+--- JS/ascii/sushe/business-denial/1
++++ Next/ascii/sushe/business-denial/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=9342 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=8446 HTTP/1.1
+
+# ascii/sushe/login302 | 1 requests per client | ERROR
+--- JS/ascii/sushe/login302/1
++++ Next/ascii/sushe/login302/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=8123 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=9096 HTTP/1.1
+
+# ascii/sushe/probe302 | 1 requests per client | OK
+--- JS/ascii/sushe/probe302/1
++++ Next/ascii/sushe/probe302/1
+@@ -1 +1 @@
+-GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=2547 HTTP/1.1
++GET /eportal/portal/login?callback=dr1003&login_method=1&user_account=lab001%40campus&user_password=Demo123&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=000000000000&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.2.1&terminal_type=1&lang=zh-cn&v=7957 HTTP/1.1
+
+# special/lgn-dual/gzip | 2 requests per client | OK
+--- JS/special/lgn-dual/gzip/1
++++ Next/special/lgn-dual/gzip/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/deflate | 2 requests per client | OK
+--- JS/special/lgn-dual/deflate/1
++++ Next/special/lgn-dual/deflate/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/raw-deflate | 2 requests per client | OK
+--- JS/special/lgn-dual/raw-deflate/1
++++ Next/special/lgn-dual/raw-deflate/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/br | 2 requests per client | OK
+--- JS/special/lgn-dual/br/1
++++ Next/special/lgn-dual/br/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/compress | 2 requests per client | OK
+--- JS/special/lgn-dual/compress/1
++++ Next/special/lgn-dual/compress/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/x-gzip | 2 requests per client | OK
+--- JS/special/lgn-dual/x-gzip/1
++++ Next/special/lgn-dual/x-gzip/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/x-compress | 2 requests per client | OK
+--- JS/special/lgn-dual/x-compress/1
++++ Next/special/lgn-dual/x-compress/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/redirect302 | 3 requests per client | OK
+--- JS/special/lgn-dual/redirect302/1
++++ Next/special/lgn-dual/redirect302/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/redirect307 | 3 requests per client | OK
+--- JS/special/lgn-dual/redirect307/1
++++ Next/special/lgn-dual/redirect307/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# special/lgn-dual/redirect308 | 3 requests per client | OK
+--- JS/special/lgn-dual/redirect308/1
++++ Next/special/lgn-dual/redirect308/1
+@@ -1 +1 @@
+-POST /V6?https://lgn.bjut.edu.cn HTTP/1.1
++POST /V6?https://127.0.0.1:62942 HTTP/1.1
+
+# ascii/auto/offline | 8 requests per client | OK
+--- JS/ascii/auto/offline/7
++++ Next/ascii/auto/offline/7
+@@ -1 +1 @@
+-GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=375 HTTP/1.1
++GET /drcom/login?callback=dr1002&DDDDD=lab001&upass=Demo123&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00&v6ip=&terminal_type=1&lang=zh-cn&jsVersion=4.1&v=525 HTTP/1.1
+
+# ascii/auto/online | 6 requests per client | OK

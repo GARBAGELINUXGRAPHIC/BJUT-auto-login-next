@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AppleCard, AppleProgress } from 'apptify'
-import { clockTime, type Snapshot } from './client'
+import { AppleButton, AppleCard, AppleProgress } from 'apptify'
+import { clockTime, type TrafficSnapshot } from './client'
+import { IconChart, IconRefresh } from './components/Icons'
 
-const props = defineProps<{ snapshot: Snapshot | null }>()
-const data = computed(() => props.snapshot?.traffic)
+const props = defineProps<{ traffic: TrafficSnapshot | null; loading?: boolean; result?: string }>()
+defineEmits<{ refresh: [] }>()
+const data = computed(() => props.traffic?.data)
 function bytes(value?: string) {
   const match = value?.trim().match(/([\d.]+)\s*(TB|GB|MB|KB|B)?/i)
   if (!match) return NaN
@@ -17,11 +19,15 @@ const percent = computed(() => {
 </script>
 
 <template>
-  <AppleCard class="panel traffic-card" shadow="static">
-    <h2 class="section-title">流量信息</h2>
+  <AppleCard class="panel traffic-card apple-glass" shadow="static" size="s">
+    <template #title>
+      <IconChart class="panel-icon" /><h3>流量信息</h3>
+      <AppleButton size="m" variant="borderless" :icon="IconRefresh" aria-label="刷新流量信息"
+        :loading="loading" :data-result="result" @click="$emit('refresh')">刷新</AppleButton>
+    </template>
     <div class="traffic-content">
       <div class="traffic-ring">
-        <AppleProgress label="本月已用流量" :model-value="percent ?? 0" :indeterminate="percent === null"
+        <AppleProgress size="s" label="本月已用流量" :model-value="percent ?? 0" :indeterminate="percent === null"
           :style="{ '--traffic-percent': Math.min(100, percent ?? 0) }" />
         <div class="ring-caption" aria-hidden="true">
           <strong>{{ percent === null ? '—' : percent.toFixed(0) + '%' }}</strong>
@@ -34,7 +40,7 @@ const percent = computed(() => {
           <div><dt><i class="total"></i>本月套餐总量</dt><dd>{{ data?.totalTraffic || 'Unknown' }}</dd></div>
           <div><dt><i class="balance"></i>剩余余额</dt><dd>{{ data?.balance || 'Unknown' }}</dd></div>
         </dl>
-        <p class="traffic-updated">上次更新：{{ clockTime(data ? snapshot?.checkedAt : undefined) }}</p>
+        <p class="traffic-updated">上次更新：{{ clockTime(traffic?.updatedAt) }}</p>
       </div>
     </div>
   </AppleCard>

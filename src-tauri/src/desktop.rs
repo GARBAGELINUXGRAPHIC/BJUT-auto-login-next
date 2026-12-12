@@ -81,7 +81,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     Ok(())
 }
-pub fn tray_status(app: &AppHandle, online: bool) {
+pub fn tray_status(app: &AppHandle<impl tauri::Runtime>, online: bool) {
     if let Some(tray) = app.tray_by_id("network") {
         let _ = tray.set_tooltip(Some(if online {
             "BJUT 校园网 · 已连接"
@@ -102,30 +102,58 @@ pub fn tray_status(app: &AppHandle, online: bool) {
     }
 }
 pub fn notify_release(app: &AppHandle, version: &str) {
+    notify(
+        app,
+        "更新可用",
+        format!("新版本 {version} 已发布，点击打开下载页。"),
+        "打开下载页",
+        |app| {
+            if let Err(e) = app
+                .opener()
+                .open_url(crate::updates::DOWNLOAD, None::<&str>)
+            {
+                log(app, Level::Warn, format!("无法打开下载页：{e}"));
+            }
+        },
+    );
+}
+pub fn notify_tcp_failure(app: &AppHandle) {
+    notify(
+        app,
+        "TCP 保活建连失败",
+        "HTTP 检查已通过，建议切换到 HTTP 轮询。".into(),
+        "打开应用",
+        show,
+    );
+}
+fn notify(
+    app: &AppHandle,
+    title: &'static str,
+    body: String,
+    action_label: &'static str,
+    on_click: fn(&AppHandle),
+) {
     let app = app.clone();
-    let body = format!("新版本 {version} 已发布，点击打开下载页。");
     std::thread::spawn(move || {
         let mut note = notify_rust::Notification::new();
         note.appname("BJUT 校园网自动认证")
-            .summary("BJUT 校园网自动认证 · 更新可用")
+            .summary(&format!("BJUT 校园网自动认证 · {title}"))
             .body(&body);
         #[cfg(target_os = "linux")]
-        note.action("default", "打开下载页");
+        note.action("default", action_label);
+        #[cfg(not(target_os = "linux"))]
+        let _ = action_label;
         #[cfg(target_os = "windows")]
         note.app_id(&app.config().identifier);
         #[cfg(target_os = "macos")]
         let _ = notify_rust::set_application(&app.config().identifier);
         match note.show() {
             Ok(handle) => handle.wait_for_action(|action| {
-                if action == "default"
-                    && let Err(e) = app
-                        .opener()
-                        .open_url(crate::updates::DOWNLOAD, None::<&str>)
-                {
-                    log(&app, Level::Warn, format!("无法打开下载页：{e}"));
+                if action == "default" {
+                    on_click(&app);
                 }
             }),
-            Err(e) => log(&app, Level::Warn, format!("系统更新通知未显示：{e}")),
+            Err(e) => log(&app, Level::Warn, format!("{title}：无法显示系统通知：{e}")),
         }
     });
 }

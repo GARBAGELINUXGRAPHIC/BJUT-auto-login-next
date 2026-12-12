@@ -1,0 +1,234 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.get_version.outputs.VERSION }}
+
+    steps:
+      - name: Extract version from commit message
+        id: get_version
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [[ "$COMMIT_MESSAGE" =~ [vV]([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            echo "VERSION=v${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "No version found in commit message. Skipping release."
+          fi
+
+  build:
+    name: Build application (${{ matrix.target }})
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLE: ${{ matrix.bundle }}
+      EXTENSION: ${{ matrix.extension }}
+      SUFFIX: ${{ matrix.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundle: dmg
+            extension: dmg
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundle: dmg
+            extension: dmg
+            suffix: -arm64
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+          - os: windows-2025
+            target: i686-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundle: appimage
+            extension: AppImage
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundle: appimage
+            extension: AppImage
+            suffix: -arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libxdo-dev libfuse2t64
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+          npm run build -- --target "$TARGET" --bundles "$BUNDLE"
+
+      - name: Name release asset
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=("src-tauri/target/$TARGET/release/bundle/$BUNDLE/"*."$EXTENSION")
+          if [[ "${#files[@]}" != 1 ]]; then
+            echo "::error::Expected one $BUNDLE bundle for $TARGET, found ${#files[@]}"
+            exit 1
+          fi
+          if [[ "$BUNDLE" == nsis ]]; then
+            filename="windows-${TARGET%%-*}.exe"
+          else
+            filename="BJUT.Network.Autologin-${VERSION#v}${SUFFIX}.$EXTENSION"
+          fi
+          mkdir -p release-assets
+          cp -- "${files[0]}" "release-assets/$filename"
+
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.prepare.outputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Get previous tag
+        run: |
+          previous_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          echo "Previous tag: ${previous_tag:-none}"
+
+      - name: Generate changelog
+        run: git log -1 --format='* %s (%h)' > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Download application bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build application
+        run: |
+          brew install makensis
+          makensis -NOCD -WX "-DVERSION=${VERSION#v}" .github/release/windows-installer.nsi
+
+      - name: Update package.json and create tag
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+          git add package.json package-lock.json
+          if ! git diff --cached --quiet; then
+            commit_date=$(git show -s --format=%cI HEAD)
+            GIT_AUTHOR_DATE="$commit_date" GIT_COMMITTER_DATE="$commit_date" \
+              git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -m "Release $VERSION"
+          fi
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            if [[ "$(git rev-parse "$VERSION^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::Tag $VERSION already points to a different release commit."
+              exit 1
+            fi
+          else
+            git tag "$VERSION"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prefix="release-assets/BJUT.Network.Autologin"
+          number="${VERSION#v}"
+          files=("$prefix-$number.dmg" "$prefix-$number-arm64.dmg"
+                 "$prefix-$number.AppImage" "$prefix-$number-arm64.AppImage"
+                 "$prefix.Setup.$number.exe")
+          for file in "${files[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "::error::Missing release asset $file"
+              exit 1
+            fi
+          done
+
+          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$VERSION\") | .draft")
+          if [[ "$draft" == false ]]; then
+            echo "Release $VERSION is already published."
+            exit 0
+          fi
+          if [[ -z "$draft" ]]; then
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          gh release upload "$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
+
+      - name: Notify backend of new release
+        run: |
+          response=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            'https://ipv4.quitsense.cn:10443/api/bjutautologin/checkNewRelease')
+          if ! jq -e '.success == true or .success == "true"' <<< "$response" > /dev/null; then
+            message=$(jq -r '.message // "Unknown error"' <<< "$response" 2>/dev/null) || message='Invalid JSON response'
+            echo "::warning::Backend notification failed: $message"
+            exit 1
+          fi
+          echo "Backend notification successful"

@@ -3,19 +3,22 @@ use crate::{
     network::{Connectivity, Credentials, Network, Route, Traffic},
     settings::{AuthMode, Level, MonitorMode, Settings},
     updates::Updates,
-    vault,
+    vault::{self, Accounts},
 };
 use serde::Serialize;
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     sync::{Mutex as AsyncMutex, watch},
-    time::sleep,
+    time::{MissedTickBehavior, interval, sleep},
 };
 
 pub fn now() -> u64 {
@@ -36,40 +39,63 @@ pub struct Log {
 pub struct Snapshot {
     pub checked_at: u64,
     pub connectivity: Connectivity,
-    pub traffic: Option<Traffic>,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficSnapshot {
+    pub updated_at: u64,
+    pub data: Traffic,
 }
 pub struct Config {
     pub settings: Settings,
     pub net: Network,
 }
+#[derive(Clone, Copy, Default)]
+struct MonitorWake {
+    generation: u64,
+    offline_at: Option<u64>,
+}
+pub enum Check {
+    Refresh,
+    Focus,
+    Login(Route, Credentials),
+    Background {
+        generation: u64,
+        offline_at: Option<u64>,
+    },
+}
 pub struct Runtime {
     pub dir: PathBuf,
     pub config: Mutex<Config>,
     pub snapshot: Mutex<Option<Snapshot>>,
+    pub traffic: Mutex<Option<TrafficSnapshot>>,
     pub transport: Mutex<String>,
     pub logs: Mutex<(u64, VecDeque<Log>)>,
-    pub wake: watch::Sender<u64>,
+    wake: watch::Sender<MonitorWake>,
+    pub tcp_warning: AtomicBool,
     pub update_wake: watch::Sender<bool>,
     pub updates: Updates,
     flow: AsyncMutex<()>,
-    credentials: AsyncMutex<Option<Credentials>>,
+    accounts: AsyncMutex<Option<Accounts>>,
 }
 impl Runtime {
     pub fn new(dir: PathBuf, settings: Settings) -> Result<Self, String> {
         let net = Network::new(&settings)?;
-        let (wake, _) = watch::channel(0);
+        let (wake, _) = watch::channel(MonitorWake::default());
         let (update_wake, _) = watch::channel(settings.auto_update);
         Ok(Self {
             dir,
             config: Mutex::new(Config { settings, net }),
             snapshot: Mutex::new(None),
+            traffic: Mutex::new(None),
             transport: Mutex::new(String::new()),
             logs: Mutex::new((0, VecDeque::new())),
             wake,
+            tcp_warning: AtomicBool::new(false),
             update_wake,
             updates: Updates::default(),
             flow: AsyncMutex::new(()),
-            credentials: AsyncMutex::new(None),
+            accounts: AsyncMutex::new(None),
         })
     }
     pub fn current(&self) -> (Settings, Network) {
@@ -77,10 +103,13 @@ impl Runtime {
         (c.settings.clone(), c.net.clone())
     }
     pub fn restart(&self) {
-        self.wake.send_modify(|n| *n = n.wrapping_add(1));
+        self.wake.send_modify(|wake| {
+            wake.generation = wake.generation.wrapping_add(1);
+            wake.offline_at = None;
+        });
     }
-    pub async fn credentials(&self) -> Result<Credentials, String> {
-        let mut cache = self.credentials.lock().await;
+    pub async fn accounts(&self) -> Result<Accounts, String> {
+        let mut cache = self.accounts.lock().await;
         if let Some(c) = cache.as_ref() {
             return Ok(c.clone());
         }
@@ -91,30 +120,31 @@ impl Runtime {
         *cache = Some(c.clone());
         Ok(c)
     }
-    pub async fn save_credentials(&self, c: Credentials) -> Result<bool, String> {
-        let mut cache = self.credentials.lock().await;
-        if cache.as_ref() == Some(&c) {
+    pub async fn save_accounts(&self, accounts: Accounts) -> Result<bool, String> {
+        accounts.validate()?;
+        let mut cache = self.accounts.lock().await;
+        if cache.as_ref() == Some(&accounts) {
             return Ok(false);
         }
         let path = self.dir.join("credentials.json");
-        let value = c.clone();
+        let value = accounts.clone();
         let fallback = tokio::task::spawn_blocking(move || vault::write(&path, &value))
             .await
             .map_err(|e| e.to_string())??;
-        *cache = Some(c);
+        *cache = Some(accounts);
         Ok(fallback)
     }
 }
-pub fn log(app: &AppHandle, level: Level, message: impl Into<String>) {
+pub fn log(app: &AppHandle<impl tauri::Runtime>, level: Level, message: impl Into<String>) {
     let state = app.state::<Runtime>();
     if level <= state.config.lock().unwrap().settings.log_level {
         append_log(app, level, message.into());
     }
 }
-pub fn log_error(app: &AppHandle, message: impl Into<String>) -> Log {
+pub fn log_error(app: &AppHandle<impl tauri::Runtime>, message: impl Into<String>) -> Log {
     append_log(app, Level::Error, message.into())
 }
-fn append_log(app: &AppHandle, level: Level, message: String) -> Log {
+fn append_log(app: &AppHandle<impl tauri::Runtime>, level: Level, message: String) -> Log {
     let state = app.state::<Runtime>();
     let mut logs = state.logs.lock().unwrap();
     logs.0 += 1;
@@ -131,7 +161,7 @@ fn append_log(app: &AppHandle, level: Level, message: String) -> Log {
     let _ = app.emit_to("main", "log-entry", &entry);
     entry
 }
-fn transport(app: &AppHandle, label: &str) {
+fn transport(app: &AppHandle<impl tauri::Runtime>, label: &str) {
     let state = app.state::<Runtime>();
     let mut current = state.transport.lock().unwrap();
     if current.as_str() != label {
@@ -139,13 +169,21 @@ fn transport(app: &AppHandle, label: &str) {
         let _ = app.emit_to("main", "transport", label);
     }
 }
-async fn check_connectivity(app: &AppHandle, net: &Network, s: &Settings) -> Connectivity {
+async fn check_connectivity(
+    app: &AppHandle<impl tauri::Runtime>,
+    net: &Network,
+    s: &Settings,
+) -> Connectivity {
     let families = if s.auth_mode == AuthMode::Lgn6Only {
         "IPv6"
     } else {
         "IPv4 + IPv6"
     };
-    log(app, Level::Debug, format!("检测 {families} 网络连通性…"));
+    log(
+        app,
+        Level::Debug,
+        format!("使用 HTTP 检测 {families} 网络连通性…"),
+    );
     let status = net.connectivity(s).await;
     let v4 = status
         .ipv4
@@ -159,9 +197,8 @@ async fn check_connectivity(app: &AppHandle, net: &Network, s: &Settings) -> Con
     status
 }
 async fn sign_in(
-    app: &AppHandle,
+    app: &AppHandle<impl tauri::Runtime>,
     net: &Network,
-    s: &Settings,
     status: Connectivity,
     route: Route,
     credentials: &Credentials,
@@ -171,14 +208,14 @@ async fn sign_in(
         return Err("请输入学号和密码".into());
     }
     let report = |level, message| log(app, level, message);
-    let mut attempt = net.login_attempt(&report);
-    let routes = attempt.routes(route, s.auth_mode, status).await?;
+    let attempt = net.login_attempt(&report);
+    let routes = attempt.routes(route, status).await?;
     let attempted = !routes.is_empty();
     if !attempted {
         log(app, Level::Info, "网络已连通，无需认证");
     }
     for entry in routes {
-        if generation != *app.state::<Runtime>().wake.borrow() {
+        if generation != app.state::<Runtime>().wake.borrow().generation {
             return Err("设置已更新，重新检测网络".into());
         }
         log(app, Level::Info, entry.label());
@@ -193,171 +230,266 @@ pub enum CheckError {
     Message(&'static str),
 }
 
+async fn fetch_traffic(
+    app: &AppHandle<impl tauri::Runtime>,
+    net: &Network,
+    mode: AuthMode,
+) -> Result<Traffic, String> {
+    log(app, Level::Debug, "获取流量信息…");
+    let info = net.traffic(mode).await?;
+    log(
+        app,
+        Level::Debug,
+        format!(
+            "已用流量 {}，套餐 {}，余额 {}",
+            info.used_traffic, info.total_traffic, info.balance
+        ),
+    );
+    Ok(info)
+}
+
+fn publish_traffic(app: &AppHandle<impl tauri::Runtime>, data: Option<Traffic>, updated_at: u64) {
+    let traffic = data.map(|data| TrafficSnapshot { updated_at, data });
+    *app.state::<Runtime>().traffic.lock().unwrap() = traffic.clone();
+    let _ = app.emit_to("main", "traffic-status", &traffic);
+}
+
+pub async fn refresh_traffic(app: &AppHandle<impl tauri::Runtime>) -> Result<(), CheckError> {
+    let state = app.state::<Runtime>();
+    let _guard = state.flow.lock().await;
+    let generation = state.wake.borrow().generation;
+    let (s, net) = state.current();
+    let info = fetch_traffic(app, &net, s.auth_mode)
+        .await
+        .map_err(|e| CheckError::Logged(log_error(app, format!("刷新流量信息失败：{e}"))))?;
+    if generation != state.wake.borrow().generation {
+        return Err(CheckError::Message("网络设置已更新"));
+    }
+    publish_traffic(app, Some(info), now());
+    Ok(())
+}
+
 /// Manual and background work use the same gate, including post-login verification.
 pub async fn check(
-    app: &AppHandle,
-    auto: bool,
-    manual: Option<(Route, Credentials)>,
+    app: &AppHandle<impl tauri::Runtime>,
+    reason: Check,
 ) -> Result<Snapshot, CheckError> {
     let state = app.state::<Runtime>();
     let _guard = state.flow.lock().await;
-    let generation = *state.wake.borrow();
+    let generation = state.wake.borrow().generation;
     let (s, net) = state.current();
-    if let Some((route, _)) = &manual {
-        log(app, Level::Info, format!("手动认证：{}", route.label()));
-    } else if !auto {
-        log(app, Level::Debug, "刷新网络状态");
-    }
-    let forced = manual.as_ref().is_some_and(|(r, _)| *r != Route::Auto);
-    let mut status = if forced {
-        Connectivity {
-            ipv4: None,
-            ipv6: false,
+    let auto = matches!(reason, Check::Background { .. });
+    let refreshed = matches!(reason, Check::Refresh | Check::Focus);
+    let include_traffic = !matches!(reason, Check::Refresh);
+    let mut login = None;
+    let known = match reason {
+        Check::Refresh | Check::Focus => {
+            log(app, Level::Debug, "刷新网络状态");
+            None
         }
-    } else {
-        check_connectivity(app, &net, &s).await
+        Check::Login(route, credentials) => {
+            log(app, Level::Info, format!("手动认证：{}", route.label()));
+            login = Some((route, credentials));
+            (route != Route::Auto).then_some(Connectivity {
+                ipv4: None,
+                ipv6: false,
+            })
+        }
+        Check::Background {
+            generation: expected,
+            offline_at,
+        } => {
+            if expected != generation {
+                return Err(CheckError::Message("网络设置已更新"));
+            }
+            offline_at.and_then(|at| {
+                state
+                    .snapshot
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .filter(|v| v.checked_at == at && !v.connectivity.online())
+                    .map(|v| v.connectivity)
+            })
+        }
     };
-    let mut manual_error = None;
-    let mut login = manual;
+    let mut status = match known {
+        Some(status) => status,
+        None => check_connectivity(app, &net, &s).await,
+    };
     let is_manual = login.is_some();
     if login.is_none() && auto && s.auto_auth_enabled && !status.online() {
-        match state.credentials().await {
-            Ok(c) if c.complete() => {
-                log(app, Level::Info, "无网络，尝试自动登录…");
+        match state.accounts().await.map(|accounts| {
+            accounts
+                .selected_credentials()
+                .cloned()
+                .filter(|c| c.clone().for_manual_login().complete())
+        }) {
+            Ok(Some(c)) => {
+                log(app, Level::Info, "网络连通性检查未通过，尝试自动登录…");
                 login = Some((Route::Auto, c));
             }
-            Ok(_) => log(app, Level::Warn, "已启用自动认证，请先填写学号和密码"),
+            Ok(None) => log(app, Level::Warn, "已启用自动认证，请先添加并选择校园网账号"),
             Err(e) => log(app, Level::Error, format!("读取凭证失败：{e}")),
         }
     }
     if let Some((route, c)) = login {
-        let attempted = match sign_in(app, &net, &s, status, route, &c, generation).await {
+        match sign_in(app, &net, status, route, &c, generation).await {
             Ok(attempted) => {
                 if attempted {
                     log(app, Level::Debug, "认证请求已完成，5 秒后复查网络连通性");
                 }
                 sleep(Duration::from_secs(5)).await;
-                attempted
+                status = check_connectivity(app, &net, &s).await;
+                if attempted && status.online() {
+                    log(app, Level::Info, "认证成功");
+                } else if attempted && !is_manual {
+                    log(app, Level::Warn, "自动认证后网络仍未连通");
+                }
             }
             Err(e) => {
                 let entry = log_error(app, format!("认证失败：{e}"));
                 if is_manual {
-                    manual_error = Some(entry);
+                    return Err(CheckError::Logged(entry));
                 }
-                false
             }
-        };
-        status = check_connectivity(app, &net, &s).await;
-        if attempted && status.online() {
-            log(app, Level::Info, "认证成功");
-        } else if attempted && !is_manual {
-            log(app, Level::Warn, "自动认证后网络仍未连通");
         }
     }
-    let traffic = if status.online() {
-        log(app, Level::Debug, "获取流量信息…");
-        match net.traffic(s.auth_mode).await {
-            Ok(info) => {
-                log(
-                    app,
-                    Level::Debug,
-                    format!(
-                        "已用流量 {}，套餐 {}，余额 {}",
-                        info.used_traffic, info.total_traffic, info.balance
-                    ),
-                );
-                Some(info)
-            }
-            Err(e) => {
-                log(app, Level::Warn, format!("获取流量信息失败：{e}"));
-                None
-            }
-        }
+    let traffic = if include_traffic && status.online() {
+        fetch_traffic(app, &net, s.auth_mode)
+            .await
+            .inspect_err(|e| log(app, Level::Warn, format!("获取流量信息失败：{e}")))
+            .ok()
     } else {
         None
     };
-    if generation != *state.wake.borrow() {
+    if generation != state.wake.borrow().generation {
         return Err(CheckError::Message("网络设置已更新"));
     }
     let snapshot = Snapshot {
         checked_at: now(),
         connectivity: status,
-        traffic,
     };
     *state.snapshot.lock().unwrap() = Some(snapshot.clone());
+    if include_traffic {
+        publish_traffic(app, traffic, snapshot.checked_at);
+    }
     desktop::tray_status(app, status.online());
     let _ = app.emit_to("main", "network-status", &snapshot);
-    if let Some(entry) = manual_error {
-        return Err(CheckError::Logged(entry));
+    if refreshed && s.monitor_mode == MonitorMode::TcpKeepAlive && !status.online() {
+        // Pass the failed foreground probe to the monitor while still holding the check gate.
+        state.wake.send_if_modified(|wake| {
+            if wake.generation != generation {
+                return false;
+            }
+            wake.generation = wake.generation.wrapping_add(1);
+            wake.offline_at = Some(snapshot.checked_at);
+            true
+        });
     }
     if is_manual && !status.online() {
         return Err(CheckError::Logged(log_error(app, "认证后网络仍未连通")));
     }
     Ok(snapshot)
 }
+fn tcp_warning(app: &AppHandle<impl tauri::Runtime>, active: bool) -> bool {
+    let state = app.state::<Runtime>();
+    let changed = state.tcp_warning.swap(active, Ordering::Relaxed) != active;
+    if changed {
+        let _ = app.emit_to("main", "tcp-warning", active);
+    }
+    changed
+}
+
 pub async fn monitor(app: AppHandle) {
+    monitor_with_notification(app, desktop::notify_tcp_failure).await;
+}
+
+async fn monitor_with_notification<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    notify: impl Fn(&AppHandle<R>),
+) {
     let state = app.state::<Runtime>();
     let mut wake = state.wake.subscribe();
+    log(&app, Level::Info, "后台检测任务已启动");
     'settings: loop {
-        wake.borrow_and_update();
+        let MonitorWake {
+            generation,
+            mut offline_at,
+        } = *wake.borrow_and_update();
         let (s, net) = state.current();
         let tcp = s.monitor_mode == MonitorMode::TcpKeepAlive;
-        let mode = if tcp { "TCP 保活" } else { "HTTP 轮询" };
-        log(
-            &app,
-            Level::Info,
-            format!("后台检测已启动：{mode}，间隔 {} ms", s.polling_interval),
-        );
+        if !tcp {
+            tcp_warning(&app, false);
+        }
+        let mut poll = interval(Duration::from_millis(s.polling_interval));
+        poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
+            tokio::select! {
+                biased;
+                _ = wake.changed() => continue 'settings,
+                _ = poll.tick() => {}
+            }
             transport(
                 &app,
                 if tcp {
-                    "TCP · 检查中"
+                    "TCP · HTTP 复查中"
                 } else {
                     "HTTP 轮询"
                 },
             );
-            let snapshot = check(&app, true, None).await;
+            let result = check(
+                &app,
+                Check::Background {
+                    generation,
+                    offline_at: offline_at.take(),
+                },
+            )
+            .await;
             if wake.has_changed().unwrap_or(true) {
                 continue 'settings;
             }
             if !tcp {
-                tokio::select! { _ = wake.changed() => continue 'settings, _ = sleep(Duration::from_millis(s.polling_interval)) => continue }
+                continue;
             }
-            if snapshot.as_ref().is_ok_and(|v| v.connectivity.online()) {
-                let mut verifying = false;
-                loop {
-                    if verifying {
-                        transport(&app, "TCP · 新建连接复核中");
+            if !result.is_ok_and(|snapshot| snapshot.connectivity.online()) {
+                tcp_warning(&app, false);
+                transport(&app, "TCP · 等待下次 HTTP 检查");
+                continue;
+            }
+            let opened = tokio::select! {
+                biased;
+                _ = wake.changed() => continue 'settings,
+                result = keepalive::open(&net, &s) => result,
+            };
+            let mut sockets = match opened {
+                Ok(sockets) => sockets,
+                Err(error) => {
+                    log(
+                        &app,
+                        Level::Warn,
+                        format!("HTTP 检查已通过，TCP 保活建连失败：{error}"),
+                    );
+                    transport(&app, "TCP · 建连失败，等待 HTTP 复查");
+                    if tcp_warning(&app, true) {
+                        notify(&app);
                     }
-                    let opened = tokio::select! {
-                        _ = wake.changed() => continue 'settings,
-                        result = keepalive::open(&net, &s) => result,
-                    };
-                    match opened {
-                        Ok(mut sockets) => {
-                            transport(&app, "TCP · 保活中");
-                            log(&app, Level::Info, "TCP 保活已连接");
-                            let reason = tokio::select! {
-                                _ = wake.changed() => continue 'settings,
-                                reason = sockets.disconnected() => reason,
-                            };
-                            log(&app, Level::Warn, reason);
-                        }
-                        Err(e) => {
-                            log(&app, Level::Warn, format!("TCP 保活连接失败：{e}"));
-                            if verifying {
-                                break;
-                            }
-                        }
-                    }
-                    verifying = true;
+                    continue;
                 }
-                transport(&app, "TCP · 检查网络连通性");
-                let _ = check(&app, true, None).await;
-            }
-            transport(&app, "TCP · 等待下次检查");
-            tokio::select! { _ = wake.changed() => continue 'settings, _ = sleep(Duration::from_millis(s.polling_interval)) => {} }
+            };
+            tcp_warning(&app, false);
+            transport(&app, "TCP · 保活中");
+            log(&app, Level::Info, "TCP 保活套接字已建立");
+            let reason = tokio::select! {
+                biased;
+                _ = wake.changed() => continue 'settings,
+                reason = sockets.disconnected() => reason,
+            };
+            log(&app, Level::Warn, format!("{reason}，立即进行 HTTP 复查"));
+            poll.reset_immediately();
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

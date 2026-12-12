@@ -93,7 +93,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libxdo-dev libfuse2t64
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libxdo-dev libfuse2t64 xdg-utils
+
+      # On i686, SetWindowLongPtrW aliases SetWindowLongW and takes an i32.
+      - name: Patch power monitor 0.1.0 for 32-bit Windows
+        if: matrix.target == 'i686-pc-windows-msvc'
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target "$TARGET"
+          cp -R "$HOME"/.cargo/registry/src/*/tauri-plugin-power-monitor-0.1.0 power-monitor
+          file=power-monitor/src/platform/windows.rs
+          sed -i 's/GWLP_USERDATA, context as isize/GWLP_USERDATA, context as i32/' "$file"
+          grep -Fq 'GWLP_USERDATA, context as i32' "$file"
+          printf '\n[patch.crates-io]\ntauri-plugin-power-monitor = { path = "../power-monitor" }\n' >> src-tauri/Cargo.toml
 
       - name: Install dependencies
         run: npm ci

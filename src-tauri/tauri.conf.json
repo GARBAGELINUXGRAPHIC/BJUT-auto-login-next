@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "BJUT-Network-Autologin", "width": 940, "height": 760, "preventOverflow": true, "minWidth": 360, "minHeight": 450 }],
+    "windows": [{ "label": "main", "title": "BJUT-Network-Autologin", "width": 920, "height": 692, "preventOverflow": true, "minWidth": 360, "minHeight": 450 }],
     "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost 'self'; script-src 'self'" }
   },
   "bundle": {

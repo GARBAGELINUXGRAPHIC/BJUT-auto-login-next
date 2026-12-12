@@ -109,10 +109,6 @@ async function switchToHttp() {
       :save-credential="saveIntroCredential" can-dismiss
       @complete="intro = false" @dismiss="intro = false" />
     <main v-else class="workspace">
-      <header class="masthead">
-        <div class="logo" aria-hidden="true"><img :src="logo" alt=""></div>
-        <h1>BJUT 校园网自动认证</h1>
-      </header>
       <div class="columns">
         <div v-if="settings" class="left">
           <AppleCard class="panel auth-card apple-glass" shadow="static" size="m">

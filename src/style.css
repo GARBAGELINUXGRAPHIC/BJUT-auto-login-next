@@ -32,7 +32,7 @@ body { margin: 0; }
 :is(.workspace, .campus-dialog, .intro-shell) .apple-button--borderless { border: 0; border-radius: 8px; }
 :is(.account-picker, .settings-theme) .apple-control.apple-select { background: transparent; }
 .settings-theme .apple-select { text-align: end; }
-.apple-field-menu, .intro-card.apple-card, .intro-shell .apple-steps .apple-steps__number { border: 0; }
+.intro-card.apple-card, .intro-shell .apple-steps .apple-steps__number { border: 0; }
 
 .routes { display: flex; flex-wrap: wrap; gap: 4px; }
 .settings-grid, .settings-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; }

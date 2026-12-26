@@ -14,7 +14,7 @@ import IntroWizard from './components/IntroWizard.vue'
 import TrafficCard from './TrafficCard.vue'
 import logo from './assets/app-icon.png'
 
-const { settings, snapshot, traffic, logs, release, tcpWarning, accounts, accountsSaving, initializing, reportError,
+const { settings, snapshot, traffic, logs, release, accounts, accountsSaving, initializing, reportError,
   save, saveAccounts, accept, clear } = useClient()
 const advanced = ref(false)
 const intro = ref(false)
@@ -99,9 +99,6 @@ async function dismiss() {
 async function download() {
   try { await invoke('open_download'); await dismiss() } catch (e) { await reportError(e, '打开下载页失败') }
 }
-async function switchToHttp() {
-  if (await save({ monitorMode: 'http' })) tcpWarning.value = false
-}
 </script>
 <template>
   <AppleProvider :theme="light">
@@ -137,7 +134,7 @@ async function switchToHttp() {
             </template>
             <div class="network-row">
               <div class="families">
-                <AppleTag variant="tonal" size="xs" style="font-size: 14px" v-for="f in families" :key="f.label" class="family"
+                <AppleTag variant="tonal" size="s" style="font-size: 14px" v-for="f in families" :key="f.label" class="family"
                   :class="f.skip || f.value == null ? '' : f.value ? 'online' : 'offline'"
                   :tone="f.skip || f.value == null ? 'neutral' : f.value ? '#292' : '#d22'">
                   {{ f.label }}: {{ f.skip ? 'skipped' : f.value == null ? 'Unknown' : f.value ? 'OK' : 'Failed' }}
@@ -212,15 +209,6 @@ async function switchToHttp() {
         <template #footer="{ cancel, confirm }">
           <AppleButton variant="borderless" size="m" @click="cancel">下次再说</AppleButton>
           <AppleButton size="m" @click="confirm">打开下载页</AppleButton>
-        </template>
-      </AppleDialog>
-      <AppleDialog v-model="tcpWarning" size="m" class="campus-dialog tcp-dialog" title="TCP 保活建连失败" :width="440"
-        :close-on-confirm="false" @confirm="switchToHttp">
-        <template #title><IconWifi />TCP 保活建连失败</template>
-        <p>HTTP 检查已通过，但无法建立 TCP 保活连接。建议切换到 HTTP 轮询，继续检测网络状态。</p>
-        <template #footer="{ cancel, confirm }">
-          <AppleButton variant="borderless" size="m" @click="cancel">保留 TCP 模式</AppleButton>
-          <AppleButton size="m" @click="confirm">切换到 HTTP 轮询</AppleButton>
         </template>
       </AppleDialog>
     </main>

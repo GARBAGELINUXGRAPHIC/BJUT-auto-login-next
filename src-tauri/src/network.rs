@@ -1,9 +1,11 @@
 use crate::settings::{AuthMode, Level, Settings, bare_ip, test_url};
+mod persistent;
 #[path = "network/portal_http.rs"]
 mod portal_http;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use hyper::body::Bytes;
 use hyper_util::client::legacy::connect::dns::Name as HyperName;
+pub(crate) use persistent::Probes;
 use portal_http::{Encoding, Payload};
 use reqwest::{
     Client, RequestBuilder, Response,
@@ -28,6 +30,7 @@ async fn addresses(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
 // Keep the portal hostname in TLS requests while connecting to this candidate.
 #[derive(Clone)]
 struct PortalResolver {
+    ipv6: Option<bool>,
     mapping: Option<(String, String)>,
 }
 impl PortalResolver {
@@ -38,7 +41,15 @@ impl PortalResolver {
             .filter(|(origin, _)| origin == name)
             .map_or(name, |(_, address)| address.as_str())
             .to_owned();
-        Box::pin(async move { Ok(Box::new(addresses(&host, 0).await?.into_iter()) as Addrs) })
+        let family = self.ipv6;
+        Box::pin(async move {
+            Ok(Box::new(
+                addresses(&host, 0)
+                    .await?
+                    .into_iter()
+                    .filter(move |a| family.is_none_or(|v| a.is_ipv6() == v)),
+            ) as Addrs)
+        })
     }
 }
 impl Resolve for PortalResolver {
@@ -68,12 +79,12 @@ struct Target {
 
 struct ProbeResponse<'a> {
     target: &'a Target,
-    url: url::Url,
     body: Bytes,
 }
 
 #[derive(Clone)]
 pub struct Network {
+    traffic_channel: Option<Arc<tokio::sync::Mutex<persistent::Channel>>>,
     client: Client,
     default: Arc<Target>,
     groups: Arc<HashMap<&'static str, Vec<Target>>>,
@@ -181,6 +192,7 @@ impl Target {
                 .to_owned()
         });
         let resolver = PortalResolver {
+            ipv6: None,
             mapping: mapping
                 .filter(|_| base.is_none())
                 .map(|(origin, addr)| (origin.to_owned(), addr.to_owned())),
@@ -269,11 +281,7 @@ impl Target {
             return None;
         }
         let body = portal_http::response_body(response).await.ok()?;
-        Some(ProbeResponse {
-            target: self,
-            url,
-            body,
-        })
+        Some(ProbeResponse { target: self, body })
     }
 }
 
@@ -296,6 +304,8 @@ impl Network {
             groups.insert(url, targets);
         }
         Ok(Self {
+            traffic_channel: (settings.monitor_mode == crate::settings::MonitorMode::HttpKeepAlive)
+                .then(Default::default),
             default: Arc::new(Target::new(None)?),
             client: Client::builder()
                 .timeout(TIMEOUT)
@@ -338,22 +348,6 @@ impl Network {
             }
         }
         Err(format!("{host} 没有可用的目标地址"))
-    }
-
-    pub async fn tcp_addresses(&self, url: &url::Url) -> Result<Vec<SocketAddr>, String> {
-        let host = url.host_str().ok_or("测试网址缺少主机")?;
-        let port = url.port_or_known_default().ok_or("测试网址缺少端口")?;
-        let (host, port) = if portal(host).is_some() {
-            let winner = self.probe(url.as_str(), TIMEOUT).await?;
-            let port = winner
-                .url
-                .port_or_known_default()
-                .ok_or("测试网址缺少端口")?;
-            (winner.target.address.as_deref().unwrap_or(host), port)
-        } else {
-            (host, port)
-        };
-        addresses(host, port).await.map_err(|e| e.to_string())
     }
 
     pub fn get(&self, uri: &str) -> Result<RequestBuilder, String> {
@@ -558,7 +552,16 @@ impl Network {
         let uri = format!(
             "https://{host}:802/eportal/portal/page/loadUserInfo?&program_index=79225954737327212323222f212e2723&page_index=755e577b7c4e27212323222f212e2320&user_account=&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=262626262626262626262626&jsVersion=22384e&encrypt=1&v=8237&lang=zh"
         );
-        let body = self.probe(&uri, TIMEOUT).await?.body;
+        let body = if let Some(channel) = &self.traffic_channel {
+            channel
+                .lock()
+                .await
+                .request(self, &uri, None)
+                .await
+                .ok_or("流量查询没有可用的目标地址")?
+        } else {
+            self.probe(&uri, TIMEOUT).await?.body
+        };
         parse_traffic(&String::from_utf8_lossy(&body))
     }
 }

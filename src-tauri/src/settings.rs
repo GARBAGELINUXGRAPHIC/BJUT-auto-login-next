@@ -22,7 +22,8 @@ pub enum AuthMode {
 pub enum MonitorMode {
     #[default]
     Http,
-    TcpKeepAlive,
+    #[serde(rename = "tcp_keep_alive", alias = "http_keep_alive")]
+    HttpKeepAlive,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -285,6 +286,15 @@ pub fn load(path: &Path, old_root: &Path) -> Result<(Settings, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_alive_preserves_the_original_mode_id() {
+        for id in ["tcp_keep_alive", "http_keep_alive"] {
+            let mode: MonitorMode = serde_json::from_value(serde_json::json!(id)).unwrap();
+            assert_eq!(mode, MonitorMode::HttpKeepAlive);
+            assert_eq!(serde_json::to_value(mode).unwrap(), "tcp_keep_alive");
+        }
+    }
 
     #[test]
     fn polling_interval_requires_five_seconds_and_upgrades_existing_preferences() {

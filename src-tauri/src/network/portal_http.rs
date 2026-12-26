@@ -62,7 +62,9 @@ pub(super) enum Payload {
 
 pub(super) type PortalClient = Client<HttpsConnector<HttpConnector<PortalResolver>>, Full<Bytes>>;
 
-pub(super) fn client(resolver: PortalResolver) -> Result<PortalClient, String> {
+pub(super) fn connector(
+    resolver: PortalResolver,
+) -> Result<HttpsConnector<HttpConnector<PortalResolver>>, String> {
     let mut http = HttpConnector::new_with_resolver(resolver);
     http.enforce_http(false);
     let https = hyper_rustls::HttpsConnectorBuilder::new()
@@ -71,6 +73,11 @@ pub(super) fn client(resolver: PortalResolver) -> Result<PortalClient, String> {
         .https_or_http()
         .enable_http1()
         .wrap_connector(http);
+    Ok(https)
+}
+
+pub(super) fn client(resolver: PortalResolver) -> Result<PortalClient, String> {
+    let https = connector(resolver)?;
     Ok(Client::builder(TokioExecutor::new())
         .http1_title_case_headers(true)
         .build(https))

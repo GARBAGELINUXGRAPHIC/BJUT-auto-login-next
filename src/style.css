@@ -139,7 +139,6 @@ body { margin: 0; }
 .release-version { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 15px; }
 .release-version span { font-size: 13px; font-weight: 500; color: var(--apple-accent); }
 .release-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.7; }
-.tcp-dialog .apple-modal-body p { margin: 0; color: var(--apple-text); line-height: 1.7; }
 .tip { margin: 6px 0; }
 
 @container (max-width: 24rem) {

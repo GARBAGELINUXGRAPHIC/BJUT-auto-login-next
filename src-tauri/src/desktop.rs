@@ -117,15 +117,6 @@ pub fn notify_release(app: &AppHandle, version: &str) {
         },
     );
 }
-pub fn notify_tcp_failure(app: &AppHandle) {
-    notify(
-        app,
-        "TCP 保活建连失败",
-        "HTTP 检查已通过，建议切换到 HTTP 轮询。".into(),
-        "打开应用",
-        show,
-    );
-}
 fn notify(
     app: &AppHandle,
     title: &'static str,

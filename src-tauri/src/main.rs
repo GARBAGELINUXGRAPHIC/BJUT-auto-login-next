@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
-mod keepalive;
 mod network;
 mod runtime;
 mod settings;
@@ -24,8 +23,6 @@ struct View {
     traffic: Option<runtime::TrafficSnapshot>,
     logs: Vec<runtime::Log>,
     transport: String,
-    #[serde(rename = "tcpWarning")]
-    tcp_warning: bool,
     release: Option<updates::Release>,
 }
 #[tauri::command]
@@ -36,7 +33,6 @@ fn initial_state(state: State<'_, Runtime>) -> View {
         traffic: state.traffic.lock().unwrap().clone(),
         logs: state.logs.lock().unwrap().1.iter().cloned().collect(),
         transport: state.transport.lock().unwrap().clone(),
-        tcp_warning: state.tcp_warning.load(std::sync::atomic::Ordering::Relaxed),
         release: state.updates.pending.lock().unwrap().clone(),
     }
 }
@@ -65,6 +61,7 @@ fn save_settings(
     let startup = config.settings.start_on_login != value.start_on_login;
     let network = if config.settings.address_groups != value.address_groups
         || config.settings.auth_mode != value.auth_mode
+        || config.settings.monitor_mode != value.monitor_mode
     {
         Some(Network::new(&value)?)
     } else {
@@ -291,24 +288,6 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
-            }
-            if matches!(event, tauri::WindowEvent::Focused(true))
-                && let Some(state) = window.try_state::<Runtime>()
-            {
-                let tcp = state.config.lock().unwrap().settings.monitor_mode
-                    == settings::MonitorMode::TcpKeepAlive;
-                let stale = state
-                    .snapshot
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|v| runtime::now().saturating_sub(v.checked_at) > 30_000);
-                if tcp && stale {
-                    let app = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = runtime::check(&app, Check::Focus).await;
-                    });
-                }
             }
         })
         .build(tauri::generate_context!())

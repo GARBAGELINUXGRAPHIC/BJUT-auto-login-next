@@ -121,18 +121,17 @@ async fn manual_refreshes_only_request_and_update_their_own_card() {
 }
 
 #[tokio::test]
-async fn focus_and_background_still_fetch_traffic_only_when_online() {
+async fn background_fetches_traffic_only_when_online() {
     let listener = TcpListener::bind("[::1]:0").await.unwrap();
-    let app = fixture(&listener, MonitorMode::TcpKeepAlive);
+    let app = fixture(&listener, MonitorMode::HttpKeepAlive);
     let state = app.state::<Runtime>();
     let requests = async {
-        for reason in [
-            Check::Background {
-                generation: 0,
-                offline_at: None,
-            },
-            Check::Focus,
-        ] {
+        state.config.lock().unwrap().settings.auto_auth_enabled = false;
+        let background = || Check::Background {
+            generation: 0,
+            offline_at: None,
+        };
+        for reason in [background(), background()] {
             let (result, ()) = tokio::join!(check(app.handle(), reason), async {
                 reply(&listener, "GET /probe ", "200 OK").await;
                 reply_body(
@@ -150,7 +149,7 @@ async fn focus_and_background_still_fetch_traffic_only_when_online() {
             assert_eq!(traffic.updated_at, snapshot.checked_at);
         }
         let (result, ()) = tokio::join!(
-            check(app.handle(), Check::Focus),
+            check(app.handle(), background()),
             reply(&listener, "GET /probe ", "503 Unavailable")
         );
         assert!(!result.ok().unwrap().connectivity.online());
@@ -160,12 +159,11 @@ async fn focus_and_background_still_fetch_traffic_only_when_online() {
 }
 
 #[tokio::test]
-async fn offline_http_probe_triggers_portal_selection_and_login_in_both_modes() {
-    for mode in [MonitorMode::Http, MonitorMode::TcpKeepAlive] {
+async fn offline_http_probe_triggers_portal_selection_and_login_in_all_modes() {
+    for mode in [MonitorMode::Http, MonitorMode::HttpKeepAlive] {
         let listener = TcpListener::bind("[::1]:0").await.unwrap();
         let app = fixture(&listener, mode);
-        let monitor =
-            monitor_with_notification(app.handle().clone(), |_| panic!("unexpected TCP warning"));
+        let monitor = monitor(app.handle().clone());
         let requests = async {
             reply(&listener, "GET /probe ", "503 Unavailable").await;
             reply(&listener, "GET / ", "200 OK").await;
@@ -179,35 +177,9 @@ async fn offline_http_probe_triggers_portal_selection_and_login_in_both_modes() 
 }
 
 #[tokio::test]
-async fn peer_close_triggers_http_and_login_before_any_tcp_reconnect_or_poll_tick() {
-    let listener = TcpListener::bind("[::1]:0").await.unwrap();
-    let app = fixture(&listener, MonitorMode::TcpKeepAlive);
-    let monitor =
-        monitor_with_notification(app.handle().clone(), |_| panic!("unexpected TCP warning"));
-    let requests = async {
-        // The first close finds healthy HTTP and rearms TCP. The second requires login.
-        for _ in 0..2 {
-            reply(&listener, "GET /probe ", "200 OK").await;
-            reply(&listener, "GET /eportal/", "200 OK").await;
-            // A portal test URL resolves its TCP destination via an HTTP request.
-            reply(&listener, "GET /probe ", "200 OK").await;
-            let (peer, _) = listener.accept().await.unwrap();
-            drop(peer);
-        }
-        reply(&listener, "GET /probe ", "503 Unavailable").await;
-        reply(&listener, "GET / ", "200 OK").await;
-        reply(&listener, "POST / ", "200 OK").await;
-    };
-    tokio::select! {
-        _ = monitor => panic!("monitor exited"),
-        result = timeout(Duration::from_secs(5), requests) => result.unwrap(),
-    }
-}
-
-#[tokio::test]
 async fn failed_foreground_refresh_hands_its_result_to_background_login() {
     let listener = TcpListener::bind("[::1]:0").await.unwrap();
-    let app = fixture(&listener, MonitorMode::TcpKeepAlive);
+    let app = fixture(&listener, MonitorMode::HttpKeepAlive);
     let requests = async {
         let (refresh, ()) = tokio::join!(
             check(app.handle(), Check::Refresh),
@@ -215,7 +187,7 @@ async fn failed_foreground_refresh_hands_its_result_to_background_login() {
         );
         assert!(!refresh.ok().unwrap().connectivity.online());
         tokio::select! {
-            _ = monitor_with_notification(app.handle().clone(), |_| panic!("unexpected TCP warning")) => panic!("monitor exited"),
+            _ = monitor(app.handle().clone()) => panic!("monitor exited"),
             _ = async {
                 reply(&listener, "GET / ", "200 OK").await;
                 reply(&listener, "POST / ", "200 OK").await;
@@ -225,32 +197,74 @@ async fn failed_foreground_refresh_hands_its_result_to_background_login() {
     timeout(Duration::from_secs(5), requests).await.unwrap();
 }
 
-#[tokio::test]
-async fn healthy_http_with_failed_tcp_warns_once_and_keeps_polling() {
-    // The HTTP endpoint works, but its address cannot open the required IPv6 socket.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let app = fixture(&listener, MonitorMode::TcpKeepAlive);
-    let state = app.state::<Runtime>();
-    state.config.lock().unwrap().settings.polling_interval = 200;
-    let warnings = std::cell::Cell::new(0);
-    let monitor = monitor_with_notification(app.handle().clone(), |_| {
-        assert!(state.tcp_warning.load(Ordering::Relaxed));
-        warnings.set(warnings.get() + 1);
-    });
-    let requests = async {
-        for round in 0..3 {
-            reply(&listener, "GET /probe ", "200 OK").await;
-            if round > 0 {
-                assert!(state.tcp_warning.load(Ordering::Relaxed));
-                assert_eq!(warnings.get(), 1);
-            }
-            reply(&listener, "GET /eportal/", "200 OK").await;
-            reply(&listener, "GET /probe ", "200 OK").await;
+async fn persistent_reply(stream: &mut BufReader<tokio::net::TcpStream>, path: &str, body: &str) {
+    let mut line = String::new();
+    stream.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with(path), "{line}");
+    let mut keep_alive = false;
+    loop {
+        line.clear();
+        assert!(stream.read_line(&mut line).await.unwrap() > 0);
+        if line == "\r\n" {
+            break;
         }
+        keep_alive |= line.trim().eq_ignore_ascii_case("connection: keep-alive");
+    }
+    assert!(keep_alive);
+    stream
+        .get_mut()
+        .write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn http_keep_alive_reuses_both_connections_and_isolates_traffic_close() {
+    let listener = TcpListener::bind("[::1]:0").await.unwrap();
+    let app = fixture(&listener, MonitorMode::HttpKeepAlive);
+    let state = app.state::<Runtime>();
+    state.config.lock().unwrap().settings.polling_interval = 500;
+    let monitor = monitor(app.handle().clone());
+    let requests = async {
+        let body = r#"{"user_info":{"use_flow":"3 GB"}}"#;
+        let mut probe = BufReader::new(listener.accept().await.unwrap().0);
+        persistent_reply(&mut probe, "GET /probe ", "").await;
+        let mut traffic = BufReader::new(listener.accept().await.unwrap().0);
+        persistent_reply(&mut traffic, "GET /eportal/", body).await;
+        persistent_reply(&mut probe, "GET /probe ", "").await;
+        persistent_reply(&mut traffic, "GET /eportal/", body).await;
+        drop(traffic);
+        persistent_reply(&mut probe, "GET /probe ", "").await;
+        let mut traffic = BufReader::new(listener.accept().await.unwrap().0);
+        persistent_reply(&mut traffic, "GET /eportal/", body).await;
+        drop(probe);
+        // A probe FIN wakes the monitor before the next scheduled tick.
+        timeout(
+            Duration::from_millis(350),
+            reply(&listener, "GET /probe ", "200 OK"),
+        )
+        .await
+        .unwrap();
+        persistent_reply(&mut traffic, "GET /eportal/", body).await;
+        assert!(
+            state
+                .snapshot
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .connectivity
+                .online()
+        );
     };
     tokio::select! {
         _ = monitor => panic!("monitor exited"),
         result = timeout(Duration::from_secs(5), requests) => result.unwrap(),
     }
-    assert_eq!(warnings.get(), 1);
 }

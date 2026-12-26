@@ -313,7 +313,6 @@ version = "2.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
- "bjut-tcp-keepalive",
  "block2",
  "brotli",
  "flate2",
@@ -346,15 +345,6 @@ dependencies = [
  "tokio",
  "tower-service",
  "url",
-]
-
-[[package]]
-name = "bjut-tcp-keepalive"
-version = "0.1.0"
-dependencies = [
- "socket2",
- "tokio",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

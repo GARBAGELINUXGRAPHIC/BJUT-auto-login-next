@@ -32,7 +32,7 @@ export interface Release { version: string; releaseNotes: string }
 export interface Credentials { username: string; password: string }
 export interface Accounts { entries: Credentials[]; selected: number | null }
 export const hasCredentials = (entry?: Credentials) => !!(entry?.username.trim() && entry.password.trim())
-interface View { settings: Settings; snapshot: Snapshot | null; traffic: TrafficSnapshot | null; logs: Entry[]; transport: string; tcpWarning: boolean; release: Release | null }
+interface View { settings: Settings; snapshot: Snapshot | null; traffic: TrafficSnapshot | null; logs: Entry[]; transport: string; release: Release | null }
 export type Patch = Partial<Settings> | ((previous: Settings) => Partial<Settings>)
 export type Save = (patch: Patch) => Promise<boolean>
 export const clockTime = (at?: number) => at ? new Date(at).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
@@ -43,7 +43,6 @@ export function useClient() {
   const traffic = ref<TrafficSnapshot | null>(null)
   const logs = ref<Entry[]>([])
   const transport = ref('')
-  const tcpWarning = ref(false)
   const release = ref<Release | null>(null)
   const initializing = ref(true)
   const accounts = ref<Accounts | null>(null)
@@ -78,7 +77,6 @@ export function useClient() {
   onMounted(async () => {
     let sawTraffic = false
     let sawTransport = false
-    let sawTcpWarning = false
     let sawRelease = false
     async function bind<T>(event: string, handler: (value: T) => void) {
       const stop = await listen<T>(event, ({ payload }) => handler(payload))
@@ -90,7 +88,6 @@ export function useClient() {
         bind<Entry>('log-entry', e => mergeLogs([e])), bind<Snapshot>('network-status', accept),
         bind<TrafficSnapshot | null>('traffic-status', v => { sawTraffic = true; traffic.value = v }),
         bind<string>('transport', v => { sawTransport = true; transport.value = v }),
-        bind<boolean>('tcp-warning', v => { sawTcpWarning = true; tcpWarning.value = v }),
         bind<Release>('release', v => { sawRelease = true; release.value = v }),
       ])
       const initial = await invoke<View>('initial_state')
@@ -99,7 +96,6 @@ export function useClient() {
       if (!sawTraffic) traffic.value = initial.traffic
       mergeLogs(initial.logs)
       if (!sawTransport) transport.value = initial.transport
-      if (!sawTcpWarning) tcpWarning.value = initial.tcpWarning
       if (!sawRelease) release.value = initial.release
       try { accounts.value = await invoke<Accounts>('get_accounts') }
       catch (e) { await reportError(e, '读取凭证失败') }
@@ -138,5 +134,5 @@ export function useClient() {
       logs.value = logs.value.filter(e => e.id > cleared || e.id < localCutoff)
     } catch (e) { await reportError(e, '清空日志失败') }
   }
-  return { settings, snapshot, traffic, logs, transport, tcpWarning, release, accounts, accountsSaving, initializing, reportError, save, clear, saveAccounts, accept }
+  return { settings, snapshot, traffic, logs, transport, release, accounts, accountsSaving, initializing, reportError, save, clear, saveAccounts, accept }
 }

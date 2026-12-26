@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { AppleButton, AppleDialog, AppleInput, AppleSegmentedControl } from 'apptify'
+import { AppleButton, AppleDialog, AppleInput, AppleSegmentedControl, AppleTooltip } from 'apptify'
 import type { Settings, Service, Save } from './client'
 import AddressGroup from './components/AddressGroup.vue'
 import { IconKey, IconList, IconSettings, IconWifi } from './components/Icons'
@@ -13,7 +13,7 @@ const services: { value: Service; label: string }[] = [
   { value: 'sushe', label: '宿舍' }, { value: 'lgn', label: 'lgn' },
   { value: 'lgn6', label: 'lgn6' }, { value: 'wlgn', label: 'wlgn' },
 ]
-const modes = [{ value: 'http', label: 'HTTP 轮询' }, { value: 'tcp_keep_alive', label: 'TCP 保活 (Beta)' }]
+const modes = [{ value: 'http', label: 'HTTP 轮询' }, { value: 'tcp_keep_alive', label: 'HTTP 保活 (Beta)' }]
 const auth = [{ value: 'dual', label: 'IPv4 + IPv6' }, { value: 'lgn6-only', label: '仅 lgn6' }]
 const levels = [{ value: 'debug', label: '调试' }, { value: 'info', label: '信息' }, { value: 'warn', label: '警告' }, { value: 'error', label: '错误' }]
 type Endpoint = 'ipv4TestUrl' | 'ipv6TestUrl'
@@ -96,7 +96,7 @@ async function openDevtools() {
           <AppleSegmentedControl size="m" aria-label="后台检测方式" :items="modes" :model-value="settings.monitorMode"
             @change="v => saveField('monitorMode', v as Settings['monitorMode'])" />
         </div>
-        <p v-if="settings.monitorMode === 'tcp_keep_alive'" class="tip">连接稳定时使用 TCP 保活，断开后立即通过 HTTP 复查。</p>
+        <p v-if="settings.monitorMode === 'tcp_keep_alive'" class="tip">按设定间隔复用 HTTP 连接检测网络并刷新流量。检测连接断开时立即复查。</p>
         <div class="monitor-fields">
           <div v-for="{ key, label } in families" :key="key" class="endpoint">
             <label :for="key">{{ label }}</label>
@@ -104,10 +104,13 @@ async function openDevtools() {
               placeholder="IP、域名或 HTTP(S) 地址" autocomplete="off" spellcheck="false"
               @change="v => saveField(key, String(v).trim())">
               <template #suffix>
-                <AppleButton size="s" variant="borderless" :loading="testing === key" :disabled="!!testing"
-                  :data-result="feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : ''"
-                  :aria-label="label + ' 测试 ' + (feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : '')"
-                  @click="test(key)">测试</AppleButton>
+                <AppleTooltip size="m" :disabled="settings.monitorMode !== 'tcp_keep_alive'"
+                  text="测试仅检查连通性，不能确认服务器支持 HTTP 保活。连接无法复用时，应用会新建连接继续检测。">
+                  <AppleButton size="s" variant="borderless" :loading="testing === key" :disabled="!!testing"
+                    :data-result="feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : ''"
+                    :aria-label="label + ' 测试 ' + (feedback[key]?.url === draft[key].trim() ? feedback[key]?.mark : '')"
+                    @click="test(key)">测试</AppleButton>
+                </AppleTooltip>
               </template>
             </AppleInput>
           </div>

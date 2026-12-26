@@ -6,7 +6,6 @@ rust-version = "1.89"
 description = "北京工业大学校园网自动认证"
 
 [workspace]
-members = ["tcp-keepalive"]
 resolver = "3"
 
 [build-dependencies]
@@ -22,7 +21,6 @@ notify-rust = "4.19"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["net", "sync", "time", "io-util", "macros", "rt-multi-thread"] }
-bjut-tcp-keepalive = { path = "tcp-keepalive" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "system-proxy"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }

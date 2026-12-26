@@ -10,7 +10,7 @@ export function installPreview() {
   const state = query.get('preview')
   const empty = state === 'empty'
   let settings: Settings = {
-    authMode: 'dual', monitorMode: state === 'tcp-warning' ? 'tcp_keep_alive' : 'http', pollingInterval: 10000,
+    authMode: 'dual', monitorMode: state === 'http-keep-alive' ? 'tcp_keep_alive' : 'http', pollingInterval: 10000,
     autoAuthEnabled: true, autoUpdate: true, startOnLogin: false,
     theme: query.get('theme') === 'dark' ? 'dark' : 'light', logLevel: 'debug',
     ipv4TestUrl: 'http://www.msftconnecttest.com/connecttest.txt',
@@ -50,7 +50,7 @@ export function installPreview() {
   mockIPC(async (command, args = {}) => {
     const payload = args as Record<string, unknown>
     switch (command) {
-      case 'initial_state': return { settings, snapshot, traffic, logs, transport: 'preview', tcpWarning: state === 'tcp-warning' && settings.monitorMode === 'tcp_keep_alive', release: null }
+      case 'initial_state': return { settings, snapshot, traffic, logs, transport: 'preview', release: null }
       case 'get_accounts': return accounts
       case 'set_accounts': accounts = payload.value as Accounts; return
       case 'save_settings':

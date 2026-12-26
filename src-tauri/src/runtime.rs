@@ -1,6 +1,6 @@
 use crate::{
-    desktop, keepalive,
-    network::{Connectivity, Credentials, Network, Route, Traffic},
+    desktop,
+    network::{Connectivity, Credentials, Network, Probes, Route, Traffic},
     settings::{AuthMode, Level, MonitorMode, Settings},
     updates::Updates,
     vault::{self, Accounts},
@@ -9,10 +9,7 @@ use serde::Serialize;
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -57,7 +54,6 @@ struct MonitorWake {
 }
 pub enum Check {
     Refresh,
-    Focus,
     Login(Route, Credentials),
     Background {
         generation: u64,
@@ -72,7 +68,6 @@ pub struct Runtime {
     pub transport: Mutex<String>,
     pub logs: Mutex<(u64, VecDeque<Log>)>,
     wake: watch::Sender<MonitorWake>,
-    pub tcp_warning: AtomicBool,
     pub update_wake: watch::Sender<bool>,
     pub updates: Updates,
     flow: AsyncMutex<()>,
@@ -91,7 +86,6 @@ impl Runtime {
             transport: Mutex::new(String::new()),
             logs: Mutex::new((0, VecDeque::new())),
             wake,
-            tcp_warning: AtomicBool::new(false),
             update_wake,
             updates: Updates::default(),
             flow: AsyncMutex::new(()),
@@ -173,6 +167,7 @@ async fn check_connectivity(
     app: &AppHandle<impl tauri::Runtime>,
     net: &Network,
     s: &Settings,
+    probes: &mut Probes,
 ) -> Connectivity {
     let families = if s.auth_mode == AuthMode::Lgn6Only {
         "IPv6"
@@ -184,7 +179,11 @@ async fn check_connectivity(
         Level::Debug,
         format!("使用 HTTP 检测 {families} 网络连通性…"),
     );
-    let status = net.connectivity(s).await;
+    let status = if s.monitor_mode == MonitorMode::HttpKeepAlive {
+        probes.check(net, s).await
+    } else {
+        net.connectivity(s).await
+    };
     let v4 = status
         .ipv4
         .map(|v| v.to_string())
@@ -274,16 +273,24 @@ pub async fn check(
     app: &AppHandle<impl tauri::Runtime>,
     reason: Check,
 ) -> Result<Snapshot, CheckError> {
+    check_with_probes(app, reason, &mut Probes::default()).await
+}
+
+async fn check_with_probes(
+    app: &AppHandle<impl tauri::Runtime>,
+    reason: Check,
+    probes: &mut Probes,
+) -> Result<Snapshot, CheckError> {
     let state = app.state::<Runtime>();
     let _guard = state.flow.lock().await;
     let generation = state.wake.borrow().generation;
     let (s, net) = state.current();
     let auto = matches!(reason, Check::Background { .. });
-    let refreshed = matches!(reason, Check::Refresh | Check::Focus);
-    let include_traffic = !matches!(reason, Check::Refresh);
+    let refreshed = matches!(reason, Check::Refresh);
+    let include_traffic = !refreshed;
     let mut login = None;
     let known = match reason {
-        Check::Refresh | Check::Focus => {
+        Check::Refresh => {
             log(app, Level::Debug, "刷新网络状态");
             None
         }
@@ -315,7 +322,7 @@ pub async fn check(
     };
     let mut status = match known {
         Some(status) => status,
-        None => check_connectivity(app, &net, &s).await,
+        None => check_connectivity(app, &net, &s, probes).await,
     };
     let is_manual = login.is_some();
     if login.is_none() && auto && s.auto_auth_enabled && !status.online() {
@@ -340,7 +347,7 @@ pub async fn check(
                     log(app, Level::Debug, "认证请求已完成，5 秒后复查网络连通性");
                 }
                 sleep(Duration::from_secs(5)).await;
-                status = check_connectivity(app, &net, &s).await;
+                status = check_connectivity(app, &net, &s, probes).await;
                 if attempted && status.online() {
                     log(app, Level::Info, "认证成功");
                 } else if attempted && !is_manual {
@@ -376,7 +383,7 @@ pub async fn check(
     }
     desktop::tray_status(app, status.online());
     let _ = app.emit_to("main", "network-status", &snapshot);
-    if refreshed && s.monitor_mode == MonitorMode::TcpKeepAlive && !status.online() {
+    if refreshed && s.monitor_mode != MonitorMode::Http && !status.online() {
         // Pass the failed foreground probe to the monitor while still holding the check gate.
         state.wake.send_if_modified(|wake| {
             if wake.generation != generation {
@@ -392,23 +399,7 @@ pub async fn check(
     }
     Ok(snapshot)
 }
-fn tcp_warning(app: &AppHandle<impl tauri::Runtime>, active: bool) -> bool {
-    let state = app.state::<Runtime>();
-    let changed = state.tcp_warning.swap(active, Ordering::Relaxed) != active;
-    if changed {
-        let _ = app.emit_to("main", "tcp-warning", active);
-    }
-    changed
-}
-
-pub async fn monitor(app: AppHandle) {
-    monitor_with_notification(app, desktop::notify_tcp_failure).await;
-}
-
-async fn monitor_with_notification<R: tauri::Runtime>(
-    app: AppHandle<R>,
-    notify: impl Fn(&AppHandle<R>),
-) {
+pub async fn monitor(app: AppHandle<impl tauri::Runtime>) {
     let state = app.state::<Runtime>();
     let mut wake = state.wake.subscribe();
     log(&app, Level::Info, "后台检测任务已启动");
@@ -417,76 +408,49 @@ async fn monitor_with_notification<R: tauri::Runtime>(
             generation,
             mut offline_at,
         } = *wake.borrow_and_update();
-        let (s, net) = state.current();
-        let tcp = s.monitor_mode == MonitorMode::TcpKeepAlive;
-        if !tcp {
-            tcp_warning(&app, false);
-        }
+        let s = state.config.lock().unwrap().settings.clone();
+        let persistent = s.monitor_mode == MonitorMode::HttpKeepAlive;
+        let mut probes = Probes::default();
+        let mut rechecking = false;
         let mut poll = interval(Duration::from_millis(s.polling_interval));
         poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 _ = wake.changed() => continue 'settings,
-                _ = poll.tick() => {}
+                _ = poll.tick() => { rechecking = false; }
+                family = probes.closed(), if persistent && !rechecking => {
+                    log(&app, Level::Warn, format!("{family} HTTP 保活连接断开，立即进行 HTTP 复查"));
+                    probes = Probes::default();
+                    // A server that closes every response must not cause a busy loop.
+                    rechecking = true;
+                    poll.reset();
+                }
             }
             transport(
                 &app,
-                if tcp {
-                    "TCP · HTTP 复查中"
+                if persistent {
+                    "HTTP · 保活中"
                 } else {
                     "HTTP 轮询"
                 },
             );
-            let result = check(
+            let result = check_with_probes(
                 &app,
                 Check::Background {
                     generation,
                     offline_at: offline_at.take(),
                 },
+                &mut probes,
             )
             .await;
             if wake.has_changed().unwrap_or(true) {
                 continue 'settings;
             }
-            if !tcp {
-                continue;
+            if persistent && !result.as_ref().is_ok_and(|v| v.connectivity.online()) {
+                probes = Probes::default();
+                transport(&app, "HTTP · 等待下次检查");
             }
-            if !result.is_ok_and(|snapshot| snapshot.connectivity.online()) {
-                tcp_warning(&app, false);
-                transport(&app, "TCP · 等待下次 HTTP 检查");
-                continue;
-            }
-            let opened = tokio::select! {
-                biased;
-                _ = wake.changed() => continue 'settings,
-                result = keepalive::open(&net, &s) => result,
-            };
-            let mut sockets = match opened {
-                Ok(sockets) => sockets,
-                Err(error) => {
-                    log(
-                        &app,
-                        Level::Warn,
-                        format!("HTTP 检查已通过，TCP 保活建连失败：{error}"),
-                    );
-                    transport(&app, "TCP · 建连失败，等待 HTTP 复查");
-                    if tcp_warning(&app, true) {
-                        notify(&app);
-                    }
-                    continue;
-                }
-            };
-            tcp_warning(&app, false);
-            transport(&app, "TCP · 保活中");
-            log(&app, Level::Info, "TCP 保活套接字已建立");
-            let reason = tokio::select! {
-                biased;
-                _ = wake.changed() => continue 'settings,
-                reason = sockets.disconnected() => reason,
-            };
-            log(&app, Level::Warn, format!("{reason}，立即进行 HTTP 复查"));
-            poll.reset_immediately();
         }
     }
 }

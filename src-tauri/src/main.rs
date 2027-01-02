@@ -237,6 +237,15 @@ fn open_devtools(window: tauri::WebviewWindow) {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let context = {
+        // Tauri otherwise picks the first ICO frame (16px) or the first PNG (32px).
+        let mut context = context;
+        context.set_default_window_icon(Some(tauri::include_image!("icons/128x128@2x.png")));
+        context
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             desktop::show(app)
@@ -290,7 +299,7 @@ fn main() {
                 let _ = window.hide();
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("无法启动 BJUT 校园网自动认证")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

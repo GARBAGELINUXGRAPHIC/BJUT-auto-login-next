@@ -1,6 +1,6 @@
 {
   "name": "bjut-auto-login-next",
-  "version": "3.0.1",
+  "version": "3.0.3",
   "private": true,
   "type": "module",
   "scripts": {
